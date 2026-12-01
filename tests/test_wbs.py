@@ -25,6 +25,29 @@ def test_week_view_uses_four_weeks_from_monday_and_builds_plan_bars(db, monkeypa
     assert [task["id"] for task in view["tasks"]] == [parent, child]
     assert view["tasks"][0]["bar_cells"] == ["bar-start", "bar-middle", "bar-end", ""]
     assert view["tasks"][1]["bar_cells"] == ["", "bar-start bar-end", "", ""]
+    # 週表示でも、バーは週の中の開始日・期限の位置で止まる
+    assert view["tasks"][0]["bar_offsets"][0] == {"left": round(2 / 7 * 100, 2), "right": 0.0}
+    assert view["tasks"][0]["bar_offsets"][2] == {"left": 0.0, "right": round(5 / 7 * 100, 2)}
+    assert view["tasks"][1]["bar_offsets"][1] == {
+        "left": 0.0, "right": round(4 / 7 * 100, 2),
+    }
+
+
+def test_week_view_renders_bar_positions_inside_the_week(client, db_path):
+    connection = database.connect(db_path)
+    try:
+        project_id = projects.create_project(connection, 1, "位置確認")
+        tasks.create_task(
+            connection, 1, "週の途中で終わる", project_id=project_id,
+            start_date="2026-10-27", due_date="2026-10-28",
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    response = client.get(f"/wbs?project_id={project_id}&mode=week&week=2026-10-26")
+
+    assert 'style="--bar-left: 14.29%; --bar-right: 57.14%"' in response.text
 
 
 def test_day_view_uses_selected_week_and_keeps_tasks_without_dates(db, monkeypatch):

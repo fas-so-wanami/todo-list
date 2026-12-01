@@ -223,8 +223,10 @@ def test_launcher_reads_local_auth_settings_without_overriding_environment(tmp_p
         "TODO_DATA_OWNER_EMAIL": "owner@example.com",
     }), encoding="utf-8")
     monkeypatch.setattr(launcher, "LOCAL_AUTH_SETTINGS_PATH", settings_path)
-    monkeypatch.delenv("TODO_AUTH_MODE", raising=False)
-    monkeypatch.delenv("TODO_DATA_OWNER_EMAIL", raising=False)
+    monkeypatch.setenv("TODO_AUTH_MODE", "")
+    monkeypatch.setenv("TODO_DATA_OWNER_EMAIL", "")
+    monkeypatch.delenv("TODO_AUTH_MODE")
+    monkeypatch.delenv("TODO_DATA_OWNER_EMAIL")
 
     launcher.load_local_auth_settings()
 

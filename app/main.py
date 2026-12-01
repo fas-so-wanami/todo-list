@@ -480,6 +480,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             "is_today": report_date == clock.today(),
             "recent_reports": reports.list_recent_reports(db, user_id),
             "invalid_titles": [],
+            "submitted_time_values": {},
             "just_submitted": False,
             **extra,
         }
@@ -549,15 +550,26 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         report_date = parse_report_date(date)
         invalid_titles = await save_report_form(request, db, report_date)
         if invalid_titles:
+            form = await request.form()
+            submitted_time_values = {
+                key: str(value) for key, value in form.multi_items() if key.startswith("time_")
+            }
             return templates.TemplateResponse(request, "report.html", report_context(
-                request, db, report_date, invalid_titles=invalid_titles), status_code=422)
+                request, db, report_date, invalid_titles=invalid_titles,
+                submitted_time_values=submitted_time_values), status_code=422)
         reports.submit(db, user_id, report_date)
         return RedirectResponse(f"/report?date={report_date.isoformat()}&submitted=1", status_code=303)
 
     @app.post("/report/items/{task_id}/remove", response_class=HTMLResponse)
-    def remove_report_item(task_id: int, request: Request, db: Database, date: str = ""):
+    async def remove_report_item(task_id: int, request: Request, db: Database, date: str = ""):
         user_id = request.state.user_id
         report_date = parse_report_date(date)
+        if await request.form():
+            invalid_titles = await save_report_form(request, db, report_date)
+            if invalid_titles:
+                return templates.TemplateResponse(request, "_report_summary.html", report_context(
+                    request, db, report_date, invalid_titles=invalid_titles),
+                    headers={"HX-Retarget": "#report-summary", "HX-Reswap": "outerHTML"})
         reports.remove_item(db, user_id, task_id, report_date)
         return templates.TemplateResponse(request, "_report_content.html", report_context(request, db, report_date))
 
@@ -817,7 +829,9 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             notice = {"kind": "info", "text": f"「{task_title}」を明日以降にやるに追加しました。"}
         elif notice is None and state["tag"] and state["tag"] not in tag_names:
             notice = {"kind": "info", "text": f"「{task_title}」を追加しました(#{state['tag']} の絞り込みには入らないため、ここには表示されません)。"}
-        return render_board(request, db, state, notice, highlight={"added": task_id})
+        response = render_board(request, db, state, notice, highlight={"added": task_id})
+        response.headers["X-Task-Created"] = "1"
+        return response
 
     @app.post("/tasks/{task_id}/subtasks", response_class=HTMLResponse)
     def add_subtask(

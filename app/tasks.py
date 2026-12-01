@@ -174,13 +174,13 @@ class TaskRelationshipError(ValueError):
 
 def list_parent_candidates(db: sqlite3.Connection, user_id: int) -> list[sqlite3.Row]:
     """絞り込み中も全プロジェクトから親を選べるよう、本人の未完了の親だけを返す。"""
-    return db.execute(
-        "SELECT t.id, t.title FROM tasks t WHERE t.user_id = ? AND t.parent_id IS NULL "
-        "AND t.status != 'done' AND (t.project_id IS NULL OR EXISTS ("
-        "SELECT 1 FROM projects p WHERE p.id = t.project_id "
-        "AND (p.user_id = t.user_id OR p.is_shared = 1) "
-        "AND p.status = 'active')) ORDER BY t.title, t.id", (user_id,),
+    assignable_ids = {project["id"] for project in projects.list_assignable_projects(db, user_id)}
+    candidates = db.execute(
+        "SELECT t.id, t.title, t.project_id FROM tasks t "
+        "WHERE t.user_id = ? AND t.parent_id IS NULL AND t.status != 'done' "
+        "ORDER BY t.title, t.id", (user_id,),
     ).fetchall()
+    return [task for task in candidates if task["project_id"] is None or task["project_id"] in assignable_ids]
 
 
 def change_parent(
@@ -205,6 +205,8 @@ def change_parent(
         parent_project = projects.get_assignable_project(
             db, user_id, parent["project_id"],
         ) if parent["project_id"] else None
+        if parent["project_id"] is not None and parent_project is None:
+            raise TaskRelationshipError("この共有プロジェクトには参加していないため、親にできません。")
         if parent_project is not None and parent_project["status"] != "active":
             raise TaskRelationshipError("終了したプロジェクトのタスクは親にできません。")
         if db.execute(

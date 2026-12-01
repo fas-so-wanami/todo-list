@@ -37,12 +37,39 @@ def test_completion_preference_is_outside_replaced_content(client: TestClient, u
     assert "data-completion-effects-toggle" not in client.get("/content").text
 
 
+def test_accent_colors_are_selectable_and_defined_for_light_and_dark(client: TestClient) -> None:
+    html = client.get("/").text
+    header = html[html.index("<header"):html.index("</header>")]
+    choices = re.findall(r'data-accent-choice="([a-z]+)"', header)
+    assert choices == ["kon", "seiji", "fuji", "matsuba"]
+    assert 'localStorage.getItem("todo.accent")' in html
+    css = client.get(re.search(r'href="(/static/style\.css\?v=[^"]+)"', html).group(1)).text
+    for accent in choices[1:]:
+        # ライト・パソコン設定のダーク・ダーク固定の3か所に色を持つ(どれかが抜けると読めない色になる)
+        assert f':root[data-accent="{accent}"] {{' in css
+        assert f':root[data-accent="{accent}"]:not([data-theme="light"])' in css
+        assert f':root[data-accent="{accent}"][data-theme="dark"]' in css
+
+
 def test_main_content_swaps_preserve_scroll_except_quick_add(client: TestClient) -> None:
     html = client.get("/").text
     assert 'event.detail.target.id !== "main-content"' in html
     assert 'lastRequestSource.matches(".quick-add-form")' in html
     assert "{ x: window.scrollX, y: window.scrollY }" in html
     assert "window.scrollTo(scrollPosition.x, scrollPosition.y)" in html
+
+
+def test_quick_add_only_confirms_successful_creation(client: TestClient) -> None:
+    rejected = client.post("/tasks", data={
+        "title": "保存できない作業", "due_date": "2026-10-29", "start_date": "2026-10-30",
+    })
+    assert "開始日は期限以前" in rejected.text
+    assert "X-Task-Created" not in rejected.headers
+    assert "X-Task-Created" not in client.post("/tasks", data={"title": "   "}).headers
+
+    created = client.post("/tasks", data={"title": "保存できた作業"})
+    assert created.headers["X-Task-Created"] == "1"
+    assert "保存できた作業" in created.text
 
 
 @pytest.mark.parametrize("view", ["", "mini"])

@@ -319,9 +319,11 @@ def backfill_unchanged_submissions(db: sqlite3.Connection) -> None:
 
 
 def mark_reports_changed_for_task(db: sqlite3.Connection, task_id: int) -> None:
-    """タスクを削除する前に呼ぶ。そのタスクが入っている日報を「変更あり」にする(提出済みなら「修正あり」になる)。"""
+    """削除される親子のタスクが入った日報を、削除前に「変更あり」にする。"""
     report_ids = [row["report_id"] for row in db.execute(
-        "SELECT report_id FROM daily_report_items WHERE task_id = ?", (task_id,))]
+        """SELECT DISTINCT i.report_id FROM daily_report_items i
+           JOIN tasks t ON t.id = i.task_id
+           WHERE t.id = ? OR t.parent_id = ?""", (task_id, task_id))]
     for report_id in report_ids:
         _touch(db, report_id)
 
