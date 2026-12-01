@@ -309,6 +309,69 @@ def test_report_submit_route_keeps_last_submission_separate_from_draft(
     assert draft["status"] == "modified"
 
 
+def test_invalid_submit_preserves_entered_time_and_does_not_submit(
+    db: sqlite3.Connection, client: TestClient,
+) -> None:
+    task_id = add_report_task(db)
+    response = client.post("/report/submit", data={
+        f"time_{task_id}": '1:99"<', "comment": "書きかけ",
+    })
+
+    assert response.status_code == 422
+    assert "作業時間が読めません" in response.text
+    assert 'value="1:99&#34;&lt;"' in response.text
+    assert "書きかけ" in response.text
+    assert reports.report_status(reports.find_report(db, 1, clock.today())) == "draft"
+
+
+def test_removing_report_item_saves_other_pending_inputs(
+    db: sqlite3.Connection, client: TestClient,
+) -> None:
+    removed = add_report_task(db)
+    remaining = tasks.create_task(db, 1, "残す作業")
+    reports.toggle_item(db, 1, remaining, clock.today())
+    db.commit()
+
+    response = client.post(f"/report/items/{removed}/remove", data={
+        f"time_{remaining}": "2:15", "work_style": "telework", "comment": "直前の入力",
+    })
+
+    assert response.status_code == 200
+    view = reports.build_report_view(db, 1, clock.today())
+    assert [(item["id"], item["report_minutes"]) for item in view["task_items"]] == [(remaining, 135)]
+    assert view["work_style"] == "telework"
+    assert view["comment"] == "直前の入力"
+
+
+def test_removing_report_item_with_invalid_time_keeps_form(
+    db: sqlite3.Connection, client: TestClient,
+) -> None:
+    task_id = add_report_task(db)
+    response = client.post(f"/report/items/{task_id}/remove", data={
+        f"time_{task_id}": "1:99",
+    })
+
+    assert response.headers["HX-Retarget"] == "#report-summary"
+    assert "作業時間が読めません" in response.text
+    assert reports.report_task_ids(db, 1, clock.today()) == {task_id}
+
+
+def test_deleting_parent_marks_child_reports_modified(
+    db: sqlite3.Connection, client: TestClient,
+) -> None:
+    parent = tasks.create_task(db, 1, "親")
+    child = tasks.create_task(db, 1, "子", parent_id=parent)
+    reports.toggle_item(db, 1, child, clock.today())
+    reports.submit(db, 1, clock.today())
+    db.commit()
+
+    response = client.post(f"/tasks/{parent}/delete")
+
+    assert response.status_code == 200
+    assert reports.report_status(reports.find_report(db, 1, clock.today())) == "modified"
+    assert reports.get_submission_snapshot(db, 1, clock.today())["task_items"][0]["task_title"] == "子"
+
+
 def test_existing_report_migration_preserves_values(tmp_path: Path) -> None:
     old_path = tmp_path / "old-report.db"
     with sqlite3.connect(old_path) as connection:

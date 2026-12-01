@@ -13,7 +13,9 @@
     try {
       const savedTheme = localStorage.getItem("todo.theme");
       if (savedTheme === "light" || savedTheme === "dark") document.documentElement.dataset.theme = savedTheme;
-    } catch (error) { /* 保存できない環境ではパソコンの設定に合わせる */ }
+      const savedAccent = localStorage.getItem("todo.accent");
+      if (savedAccent === "seiji" || savedAccent === "fuji" || savedAccent === "matsuba") document.documentElement.dataset.accent = savedAccent;
+    } catch (error) { /* 保存できない環境ではパソコンの設定と標準の紺に合わせる */ }
     document.documentElement.dataset.completionEffects = "on";
     try {
       const savedEffects = localStorage.getItem("todo.completionEffects");
@@ -61,6 +63,12 @@
             <button type="button" data-theme-choice="auto" title="パソコンの設定に合わせる">自動</button>
             <button type="button" data-theme-choice="light">ライト</button>
             <button type="button" data-theme-choice="dark">ダーク</button>
+          </div>
+          <div class="accent-switch" role="group" aria-label="操作の色">
+            <button type="button" data-accent-choice="kon" aria-label="色: 紺(標準)" title="紺(標準)"><span class="accent-swatch swatch-kon" aria-hidden="true"></span></button>
+            <button type="button" data-accent-choice="seiji" aria-label="色: 青磁" title="青磁(青緑)"><span class="accent-swatch swatch-seiji" aria-hidden="true"></span></button>
+            <button type="button" data-accent-choice="fuji" aria-label="色: 藤" title="藤(紫)"><span class="accent-swatch swatch-fuji" aria-hidden="true"></span></button>
+            <button type="button" data-accent-choice="matsuba" aria-label="色: 松葉" title="松葉(緑)"><span class="accent-swatch swatch-matsuba" aria-hidden="true"></span></button>
           </div>
           <button type="button" class="header-btn" id="open-mini" title="今日やるタスクだけを小さな窓で開く">ミニ表示</button>
           <span class="today-label">{{ today_label }}</span>
@@ -138,6 +146,30 @@
           try { localStorage.setItem("todo.theme", choice); } catch (error) { /* 保存できなくても今の画面には反映する */ }
           applyThemeChoice(choice);
         });
+      });
+
+      // ---- 操作の色(紺/青磁/藤/松葉)。明るさとは別に選び、このブラウザに覚えさせる ----
+      const accentChoices = ["kon", "seiji", "fuji", "matsuba"];
+      function applyAccentChoice(choice) {
+        if (!accentChoices.includes(choice)) choice = "kon";
+        if (choice === "kon") delete document.documentElement.dataset.accent;
+        else document.documentElement.dataset.accent = choice;
+        document.querySelectorAll("[data-accent-choice]").forEach(function (button) {
+          button.setAttribute("aria-pressed", button.dataset.accentChoice === choice ? "true" : "false");
+        });
+      }
+      applyAccentChoice(document.documentElement.dataset.accent || "kon");
+      document.querySelectorAll("[data-accent-choice]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          const choice = button.dataset.accentChoice;
+          try { localStorage.setItem("todo.accent", choice); } catch (error) { /* 保存できなくても今の画面には反映する */ }
+          applyAccentChoice(choice);
+        });
+      });
+      // 通常画面とミニ表示を両方開いていても、明るさと色をそろえる
+      window.addEventListener("storage", function (event) {
+        if (event.key === "todo.theme") applyThemeChoice(event.newValue || "auto");
+        if (event.key === "todo.accent") applyAccentChoice(event.newValue || "kon");
       });
 
       const completionEffectsKey = "todo.completionEffects";
@@ -221,7 +253,8 @@
       // タスクを追加できたら、入力欄だけ空に戻す(詳しく書く欄は開いたまま)。
       document.body.addEventListener("htmx:afterRequest", function (event) {
         const form = event.detail.elt;
-        if (!form.matches || !form.matches(".quick-add-form") || !event.detail.successful) return;
+        if (!form.matches || !form.matches(".quick-add-form") || !event.detail.successful ||
+            event.detail.xhr.getResponseHeader("X-Task-Created") !== "1") return;
         form.reset();
         form.querySelector("input[name=title]").focus();
       });

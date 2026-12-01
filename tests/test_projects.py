@@ -229,6 +229,33 @@ def test_invitation_revoke_and_member_removal_preserve_tasks_but_restrict_wbs(db
     )["tasks"]] == [task_id]
 
 
+def test_removed_member_cannot_assign_task_by_linking_to_old_parent(db):
+    db.execute(
+        "INSERT INTO users (id, name, email) VALUES (?, ?, ?)",
+        (2, "メンバーB", "member-b@example.test"),
+    )
+    shared_id = projects.create_project(db, 1, "共有案件", is_shared=True)
+    projects.add_project_members(
+        db, 1, shared_id, ["member-b@example.test"], allowed_emails={"member-b@example.test"},
+    )
+    projects.respond_to_invitation(db, "member-b@example.test", shared_id, accept=True)
+    parent = tasks.create_task(db, 2, "既存の親", project_id=shared_id)
+    unrelated = tasks.create_task(db, 2, "別のタスク")
+    projects.remove_project_member(db, 1, shared_id, "member-b@example.test")
+
+    assert parent not in {candidate["id"] for candidate in tasks.list_parent_candidates(db, 2)}
+    with pytest.raises(tasks.TaskRelationshipError, match="参加"):
+        tasks.change_parent(db, 2, unrelated, parent)
+    assert tasks.get_owned_task(db, 2, unrelated)["project_id"] is None
+    projects.add_project_members(
+        db, 1, shared_id, ["member-b@example.test"], allowed_emails={"member-b@example.test"},
+    )
+    projects.respond_to_invitation(db, "member-b@example.test", shared_id, accept=True)
+    assert parent in {candidate["id"] for candidate in tasks.list_parent_candidates(db, 2)}
+    assert tasks.change_parent(db, 2, unrelated, parent)
+    assert tasks.get_owned_task(db, 2, unrelated)["project_id"] == shared_id
+
+
 def test_shared_member_backfill_preserves_users_with_existing_project_tasks(db):
     db.execute(
         "INSERT INTO users (id, name, email) VALUES (?, ?, ?)",

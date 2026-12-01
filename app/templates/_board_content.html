@@ -171,7 +171,7 @@
            data-search-active="{{ 'true' if search_query|trim else 'false' }}" {{ 'open' if search_query|trim }}>
     <summary class="section-head">
       <h2>明日以降にやる <span class="count">{{ board.others|length }} 件</span></h2>
-      <p class="section-note">期限が近い順</p>
+      <p class="section-note" data-task-sort-description>期限が近い順</p>
     </summary>
     {{ task_columns_header() }}
     <ul class="task-list">

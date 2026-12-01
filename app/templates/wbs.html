@@ -21,7 +21,9 @@
     <span class="wbs-today-marker" style="--today-position: {{ period.today_position }}%" aria-hidden="true"></span>
     {% endif %}
     {% set bar_class = task.bar_cells[loop.index0] %}
-    {% if bar_class %}<span class="wbs-bar {{ bar_class }}{{ ' complete' if task.status == 'done' }}" aria-label="予定"></span>{% endif %}
+    {% set bar_offset = task.bar_offsets[loop.index0] %}
+    {% if bar_class %}<span class="wbs-bar {{ bar_class }}{{ ' complete' if task.status == 'done' }}" aria-label="予定"
+      {%- if bar_offset.left or bar_offset.right %} style="--bar-left: {{ bar_offset.left }}%; --bar-right: {{ bar_offset.right }}%"{% endif %}></span>{% endif %}
   </div>
   {% endfor %}
 </div>
@@ -98,7 +100,7 @@
 
   {% if tasks or (project.is_shared and member_sections) %}
   <div class="wbs-scroll">
-    <div class="wbs-grid{{ ' shared' if project.is_shared }}" role="table" aria-label="{{ project.name }}のWBS" style="--wbs-columns: {{ grid_columns }}">
+    <div class="wbs-grid{{ ' shared' if project.is_shared }}" role="table" aria-label="{{ project.name }}のWBS" data-mode="{{ mode }}" style="--wbs-columns: {{ grid_columns }}">
       <div class="wbs-row wbs-header" role="row">
         <div role="columnheader">タスク</div>
         {% if project.is_shared %}<div role="columnheader">担当者</div>{% endif %}

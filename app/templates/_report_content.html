@@ -42,7 +42,8 @@
               <td>{{ progress_summary(task) }}</td>
               {% if report.time_tracking_enabled %}
               <td class="time-col">
-                <input class="time-input" name="time_{{ task.id }}" value="{{ task.report_minutes|hhmm if task.report_minutes else '' }}"
+                {% set time_field_name = "time_" ~ task.id %}
+                <input class="time-input" name="{{ time_field_name }}" value="{{ submitted_time_values[time_field_name] if time_field_name in submitted_time_values else (task.report_minutes|hhmm if task.report_minutes else '') }}"
                        placeholder="0:00" inputmode="numeric" autocomplete="off"
                        pattern="\s*[0-9０-９]{1,2}(\s*[:：]\s*[0-5０-５]?[0-9０-９])?\s*" aria-label="「{{ task.title }}」の作業時間(時:分)">
               </td>

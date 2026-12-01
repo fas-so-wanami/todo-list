@@ -90,6 +90,27 @@ def _bar_cells(task: dict, periods: list[dict[str, str]]) -> list[str]:
     return bar_cells
 
 
+def _bar_offsets(task: dict, periods: list[dict[str, str]]) -> list[dict[str, float]]:
+    """週表示で1区間に複数日が入るとき、バーの端を実際の開始日・期限の位置まで寄せる割合(%)を返す。
+
+    週の途中で終わるタスクが週末まで続いて見えると、遅れているのに予定内と誤解されるため。
+    """
+    offsets = []
+    start_date = date.fromisoformat(task["start_date"]) if task["start_date"] else None
+    due_date = date.fromisoformat(task["due_date"]) if task["due_date"] else None
+    for period in periods:
+        period_start = date.fromisoformat(period["start"])
+        period_end = date.fromisoformat(period["end"])
+        period_days = (period_end - period_start).days + 1
+        left_days = (start_date - period_start).days if start_date and period_start <= start_date <= period_end else 0
+        right_days = (period_end - due_date).days if due_date and period_start <= due_date <= period_end else 0
+        offsets.append({
+            "left": round(left_days / period_days * 100, 2),
+            "right": round(right_days / period_days * 100, 2),
+        })
+    return offsets
+
+
 def build_view(
     db: sqlite3.Connection,
     user_id: int,
@@ -160,6 +181,7 @@ def build_view(
                     task.pop(private_field, None)
             task["schedule_label"], task["schedule_class"] = _schedule_signal(task, today)
             task["bar_cells"] = _bar_cells(task, periods)
+            task["bar_offsets"] = _bar_offsets(task, periods)
         enriched_tasks = [
             task for task in enriched_tasks
             if (selected_status_filter == "all"

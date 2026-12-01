@@ -72,6 +72,10 @@
         ? (setting.direction === "asc" ? "↑" : "↓")
         : "↕";
     });
+    // 段の見出し横の並び順の説明も、選んだ並べ替えに合わせる
+    document.querySelectorAll("[data-task-sort-description]").forEach(function (note) {
+      note.textContent = description(setting);
+    });
   }
 
   function compareRows(left, right, setting) {

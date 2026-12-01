@@ -58,6 +58,11 @@
   --danger-soft: #fbecea;
   --wbs-warn: #805900;
   --undo-hover: rgba(255, 255, 255, 0.6);
+  /* 色の選択ボタンの見本(選んでいる色に関係なく、それぞれの色を見せる) */
+  --swatch-kon: #2b4a9b;
+  --swatch-seiji: #1d6a72;
+  --swatch-fuji: #5b46a0;
+  --swatch-matsuba: #3c6a2c;
   color-scheme: light;
 
   interpolate-size: allow-keywords;
@@ -109,6 +114,10 @@
   --danger-soft: #3b221e;
   --wbs-warn: #f0d77a;
   --undo-hover: rgba(255, 255, 255, 0.08);
+  --swatch-kon: #8ea7ec;
+  --swatch-seiji: #7cc8cf;
+  --swatch-fuji: #b4a3f0;
+  --swatch-matsuba: #9fd08a;
   color-scheme: dark;
   }
 }
@@ -155,7 +164,66 @@
   --danger-soft: #3b221e;
   --wbs-warn: #f0d77a;
   --undo-hover: rgba(255, 255, 255, 0.08);
+  --swatch-kon: #8ea7ec;
+  --swatch-seiji: #7cc8cf;
+  --swatch-fuji: #b4a3f0;
+  --swatch-matsuba: #9fd08a;
   color-scheme: dark;
+}
+
+/* ---------- 操作色(紺以外) ----------
+   明るさ(自動/ライト/ダーク)とは別に、操作・選択中の色だけを選べる(html の data-accent)。既定は紺。
+   朱(判子・期限超過)・付箋の黄色・蛍光ペンの橙と見間違えないよう、赤・黄・橙系は使わない。
+   どの色も、ライト用・パソコン設定がダークのとき・ダーク固定のときの3か所に値を持つ。 */
+:root[data-accent="seiji"] {
+  /* 青磁: 落ち着いた青緑 */
+  --navy: #1d6a72; --navy-hover: #155259; --navy-soft: #e3f1f2;
+  --parent-doing-bg: #d3e9eb; --child-doing-bg: #f0f7f8;
+  --focus-ring: rgba(29, 106, 114, 0.15); --meter-hover: #9cc7cb; --grid: rgba(29, 106, 114, 0.035);
+}
+:root[data-accent="fuji"] {
+  /* 藤: 青みの紫 */
+  --navy: #5b46a0; --navy-hover: #4a3887; --navy-soft: #eeeaf8;
+  --parent-doing-bg: #e2dcf4; --child-doing-bg: #f5f3fb;
+  --focus-ring: rgba(91, 70, 160, 0.15); --meter-hover: #bdb2e0; --grid: rgba(91, 70, 160, 0.035);
+}
+:root[data-accent="matsuba"] {
+  /* 松葉: 深い緑 */
+  --navy: #3c6a2c; --navy-hover: #2f5622; --navy-soft: #e9f1e5;
+  --parent-doing-bg: #dbe9d4; --child-doing-bg: #f3f7f1;
+  --focus-ring: rgba(60, 106, 44, 0.15); --meter-hover: #b0cba5; --grid: rgba(60, 106, 44, 0.035);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="seiji"]:not([data-theme="light"]) {
+    --navy: #7cc8cf; --navy-hover: #9ad6dc; --navy-soft: #1d3638;
+    --parent-doing-bg: #24474a; --child-doing-bg: #1b2c2e;
+    --focus-ring: rgba(124, 200, 207, 0.3); --meter-hover: #3f6f73; --grid: rgba(124, 200, 207, 0.03);
+  }
+  :root[data-accent="fuji"]:not([data-theme="light"]) {
+    --navy: #b4a3f0; --navy-hover: #c7baf5; --navy-soft: #2f2847;
+    --parent-doing-bg: #3e3463; --child-doing-bg: #251f36;
+    --focus-ring: rgba(180, 163, 240, 0.3); --meter-hover: #5c4f8c; --grid: rgba(180, 163, 240, 0.03);
+  }
+  :root[data-accent="matsuba"]:not([data-theme="light"]) {
+    --navy: #9fd08a; --navy-hover: #b5dca4; --navy-soft: #263522;
+    --parent-doing-bg: #33482c; --child-doing-bg: #1f2a1c;
+    --focus-ring: rgba(159, 208, 138, 0.3); --meter-hover: #557a48; --grid: rgba(159, 208, 138, 0.03);
+  }
+}
+:root[data-accent="seiji"][data-theme="dark"] {
+  --navy: #7cc8cf; --navy-hover: #9ad6dc; --navy-soft: #1d3638;
+  --parent-doing-bg: #24474a; --child-doing-bg: #1b2c2e;
+  --focus-ring: rgba(124, 200, 207, 0.3); --meter-hover: #3f6f73; --grid: rgba(124, 200, 207, 0.03);
+}
+:root[data-accent="fuji"][data-theme="dark"] {
+  --navy: #b4a3f0; --navy-hover: #c7baf5; --navy-soft: #2f2847;
+  --parent-doing-bg: #3e3463; --child-doing-bg: #251f36;
+  --focus-ring: rgba(180, 163, 240, 0.3); --meter-hover: #5c4f8c; --grid: rgba(180, 163, 240, 0.03);
+}
+:root[data-accent="matsuba"][data-theme="dark"] {
+  --navy: #9fd08a; --navy-hover: #b5dca4; --navy-soft: #263522;
+  --parent-doing-bg: #33482c; --child-doing-bg: #1f2a1c;
+  --focus-ring: rgba(159, 208, 138, 0.3); --meter-hover: #557a48; --grid: rgba(159, 208, 138, 0.03);
 }
 
 
@@ -202,7 +270,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 32px 24px 72px; }
   flex-direction: column; align-items: center; gap: 8px; padding: 16px 24px;
 }
 .header-navigation { display: flex; align-items: stretch; gap: 28px; }
-.header-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.header-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .brand { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--ink); }
 .brand-mark {
   width: 24px; height: 24px; border-radius: 4px; display: grid; place-items: center; background: var(--navy);
@@ -214,13 +282,13 @@ main { max-width: 1200px; margin: 0 auto; padding: 32px 24px 72px; }
 .nav { display: flex; gap: 4px; }
 .nav a {
   display: flex; align-items: center; padding: 0 12px; font-size: 14px;
-  color: var(--ink-2); text-decoration: none;
+  color: var(--ink-2); text-decoration: none; white-space: nowrap;
   border-bottom: 3px solid transparent; margin-bottom: -1px;
   transition: color 0.2s, border-color 0.2s;
 }
 .nav a:hover { color: var(--ink); border-bottom-color: var(--rule-strong); }
 .nav a.active { color: var(--navy); font-weight: 700; border-bottom-color: var(--navy); }
-.header-tools { display: flex; align-items: center; gap: 10px; }
+.header-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 10px; padding: 6px 0; }
 .development-header .header-actions { margin-left: 0; justify-content: center; flex-wrap: wrap; }
 .today-label { align-self: center; color: var(--ink-2); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dev-user-label { align-self: center; color: var(--muted); font-size: 11px; white-space: nowrap; }
@@ -531,7 +599,7 @@ button.large { padding: 12px 28px; font-size: 16px; }
 }
 .state-controls { flex-direction: row; justify-content: space-between; align-items: center; gap: 4px; padding-right: 2px; }
 .state-controls > .done-stamp { width: 40px; height: 40px; font-size: 20px; }
-.state-main { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.state-main { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; gap: 6px; }
 .task-state-action {
   padding: 2px 0; border: 0; background: transparent; color: var(--navy); font-size: 11px;
   text-decoration: underline; text-underline-offset: 3px; white-space: nowrap;
@@ -540,10 +608,10 @@ button.large { padding: 12px 28px; font-size: 16px; }
 .task-state-action:hover { color: var(--ink); }
 .task-state-action.start-task {
   min-height: 26px; padding: 2px 7px; border: 1px solid var(--navy); border-radius: var(--radius);
-  background: var(--navy); color: var(--on-accent); font-size: 12px; font-weight: 700; text-decoration: none;
+  background: var(--sheet); color: var(--navy); font-size: 12px; font-weight: 700; text-decoration: none;
   transition: background 0.15s, border-color 0.15s, transform 0.15s var(--ease-out);
 }
-.task-state-action.start-task:hover { background: var(--navy-hover); border-color: var(--navy-hover); color: var(--on-accent); }
+.task-state-action.start-task:hover { background: var(--navy-soft); border-color: var(--navy); color: var(--navy); }
 .task-state-action.start-task:active { transform: translateY(1px); }
 .task-complete {
   flex: none; padding: 0;
@@ -747,11 +815,18 @@ p.empty { margin: 0; border: 1px dashed var(--rule-strong); border-radius: var(-
 }
 .task-search-form label { color: var(--ink-2); font-size: 13px; font-weight: 700; }
 .task-search-form input { width: min(360px, 100%); }
+.task-search-form button {
+  height: 36px; padding: 0 16px; border: 1px solid var(--navy); border-radius: var(--radius);
+  background: var(--sheet); color: var(--navy); font-size: 13px; font-weight: 700;
+  transition: background 0.15s, transform 0.1s;
+}
+.task-search-form button:hover { background: var(--navy-soft); }
+.task-search-form button:active { transform: translateY(1px); }
 .project-management {
   margin-bottom: 14px; background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--radius);
 }
 .project-management > summary {
-  display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; list-style: none;
+  display: flex; align-items: center; gap: 8px; padding: 11px 12px; cursor: pointer; list-style: none;
   color: var(--ink-2); font-size: 13px; font-weight: 700;
 }
 .project-management > summary::-webkit-details-marker { display: none; }
@@ -897,8 +972,10 @@ p.empty { margin: 0; border: 1px dashed var(--rule-strong); border-radius: var(-
 .wbs-signal.signal-done { color: var(--ink-2); }
 .wbs-period-cell { position: relative; min-height: 64px; border-left: 1px solid var(--rule); }
 .wbs-bar { position: absolute; top: 25px; left: 0; right: 0; height: 14px; background: var(--navy); }
-.wbs-bar.bar-start { left: 5px; border-radius: 3px 0 0 3px; }
-.wbs-bar.bar-end { right: 5px; border-radius: 0 3px 3px 0; }
+.wbs-bar.bar-start { left: calc(var(--bar-left, 0%) + var(--bar-inset, 5px)); border-radius: 3px 0 0 3px; }
+.wbs-bar.bar-end { right: calc(var(--bar-right, 0%) + var(--bar-inset, 5px)); border-radius: 0 3px 3px 0; }
+/* 週表示は1日分が細いので、端の余白を詰めて1日だけの予定も見えるようにする */
+.wbs-grid[data-mode="week"] { --bar-inset: 2px; }
 .wbs-bar.bar-start.bar-end { border-radius: 3px; }
 .wbs-bar.complete { background: var(--wait-edge); }
 .wbs-empty { margin: 16px 0; padding: 18px; border: 1px dashed var(--rule-strong); color: var(--ink-2); font-size: 14px; }
@@ -1049,6 +1126,7 @@ p.empty { margin: 0; border: 1px dashed var(--rule-strong); border-radius: var(-
 h3 { font-size: 15px; margin: 0 0 4px; }
 
 /* 「作業時間」「勤務形態・休暇など」の入力欄を出すかを切り替えるON/OFF */
+.report-section-toggle { gap: 5px; }
 .report-section-toggle[aria-pressed="true"] { background: var(--navy-soft); border-color: var(--navy); color: var(--navy); }
 
 /* テレワーク: チェックでONのときのみテレワーク(OFFは出社) */
@@ -1366,8 +1444,24 @@ body.mini-mode main { max-width: none; padding: 10px 12px 24px; }
 .theme-switch button:last-child { border-radius: 0 13px 13px 0; }
 .theme-switch button {
   height: 26px; padding: 0 10px; border: 0; background: transparent; color: var(--ink-2); font-size: 12px;
-  transition: background 0.15s, color 0.15s;
+  white-space: nowrap; transition: background 0.15s, color 0.15s;
 }
 .theme-switch button + button { border-left: 1px solid var(--rule-strong); }
 .theme-switch button:hover { color: var(--navy); }
 .theme-switch button[aria-pressed="true"] { background: var(--navy-soft); color: var(--navy); font-weight: 700; }
+
+/* 操作の色(紺/青磁/藤/松葉)。色の丸を押して選び、選択中は外枠の輪で示す */
+.accent-switch { display: inline-flex; align-items: center; gap: 2px; }
+.accent-switch button {
+  display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  border: 2px solid transparent; border-radius: 50%; background: transparent;
+  transition: border-color 0.15s, transform 0.15s var(--ease-out);
+}
+.accent-switch button:hover { border-color: var(--rule-hover); }
+.accent-switch button:active { transform: scale(0.92); }
+.accent-switch button[aria-pressed="true"] { border-color: var(--ink-2); }
+.accent-swatch { width: 14px; height: 14px; border-radius: 50%; }
+.swatch-kon { background: var(--swatch-kon); }
+.swatch-seiji { background: var(--swatch-seiji); }
+.swatch-fuji { background: var(--swatch-fuji); }
+.swatch-matsuba { background: var(--swatch-matsuba); }
