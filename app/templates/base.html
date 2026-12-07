@@ -41,6 +41,7 @@
         </a>
         <nav class="nav" aria-label="画面切り替え">
           <a href="/" class="{{ 'active' if view == 'board' }}" {{ 'aria-current=page' if view == 'board' }}>タスク</a>
+          <a href="/projects" class="{{ 'active' if view == 'projects' }}" {{ 'aria-current=page' if view == 'projects' }}>プロジェクト</a>
           <a href="/wbs" class="{{ 'active' if view == 'wbs' }}" {{ 'aria-current=page' if view == 'wbs' }}>WBS</a>
           <a href="/report" class="{{ 'active' if view == 'report' }}" {{ 'aria-current=page' if view == 'report' }}>日報</a>
           {% if is_manager %}

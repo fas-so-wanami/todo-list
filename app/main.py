@@ -320,6 +320,65 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             "search_query": state.get("q", ""),
         }
 
+    def projects_context(request: Request, db: sqlite3.Connection, notice: dict | None = None) -> dict:
+        """プロジェクト画面に必要な一覧・招待・権限をまとめる。"""
+        user_id = request.state.user_id
+        manageable_projects = projects.list_manageable_projects(
+            db, user_id, is_manager=request.state.is_manager,
+        )
+        project_members_by_id = {
+            project["id"]: projects.list_project_members(db, project["id"])
+            for project in manageable_projects
+            if project["is_shared"]
+        }
+        for members in project_members_by_id.values():
+            for member in members:
+                member["is_manager"] = (
+                    bool(member["email"])
+                    and auth.normalize_email(member["email"]) in auth_settings.manager_emails
+                )
+        project_summaries = projects.summarize_project_tasks(
+            db, user_id, [project["id"] for project in manageable_projects],
+        )
+        for summary in project_summaries.values():
+            next_due_date = summary["next_due_date"]
+            if next_due_date:
+                next_due = date.fromisoformat(next_due_date)
+                summary["next_due_label"] = f"{next_due.month}/{next_due.day}"
+            else:
+                summary["next_due_label"] = ""
+        active_projects = sorted(
+            (project for project in manageable_projects if project["status"] == "active"),
+            key=lambda project: (0 if project["is_shared"] else 1, project["name"].lower()),
+        )
+        closed_projects = sorted(
+            (project for project in manageable_projects if project["status"] == "closed"),
+            key=lambda project: (0 if project["is_shared"] else 1, project["name"].lower()),
+        )
+        return {
+            **base_context(request, "projects"),
+            "notice": notice,
+            "all_projects": [*active_projects, *closed_projects],
+            "active_projects": active_projects,
+            "closed_projects": closed_projects,
+            "project_members_by_id": project_members_by_id,
+            "project_summaries": project_summaries,
+            "invite_candidates": auth.invitation_candidates(
+                db, auth_settings, exclude_email=request.state.user_email,
+            ),
+            "pending_project_invitations": projects.list_pending_invitations(
+                db, request.state.user_email,
+            ),
+        }
+
+    def render_projects(
+        request: Request, db: sqlite3.Connection, notice: dict | None = None,
+    ) -> HTMLResponse:
+        """プロジェクト画面の操作後は、画面本体だけを差し替える。"""
+        return templates.TemplateResponse(
+            request, "_projects_content.html", projects_context(request, db, notice),
+        )
+
     def render_board(
         request: Request, db: sqlite3.Connection, state: dict, notice: dict | None = None,
         highlight: dict | None = None,
@@ -333,6 +392,11 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     def board_page(request: Request, db: Database, state: ViewState):
         return templates.TemplateResponse(request, "board.html", board_context(request, db, state))
+
+    @app.get("/projects", response_class=HTMLResponse)
+    def projects_page(request: Request, db: Database):
+        """個人・共有プロジェクトの追加、終了、招待と参加者をまとめて表示する。"""
+        return templates.TemplateResponse(request, "projects.html", projects_context(request, db))
 
     @app.get("/mini", response_class=HTMLResponse)
     def mini_page(request: Request, db: Database):
@@ -626,16 +690,14 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             )
         except projects.ProjectError as error:
             db.rollback()
-            return render_board(request, db, state, {"kind": "warn", "text": str(error)})
+            return render_projects(request, db, {"kind": "warn", "text": str(error)})
         invite_notice = (
             f" 招待した{len(invite_emails)}人には、次回ログイン時にアプリ内で案内されます。"
             if invite_emails else ""
         )
-        return render_board(
-            request, db, state, {
-                "kind": "ok", "text": f"プロジェクト「{name.strip()}」を作成しました。{invite_notice}",
-            },
-            highlight={"refresh_project_options": True, "project_management_open": True},
+        return render_projects(
+            request, db,
+            {"kind": "ok", "text": f"プロジェクト「{name.strip()}」を作成しました。{invite_notice}"},
         )
 
     @app.post("/projects/{project_id}/members", response_class=HTMLResponse)
@@ -652,12 +714,10 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             )
         except projects.ProjectError as error:
             db.rollback()
-            return render_board(request, db, state, {"kind": "warn", "text": str(error)},
-                                highlight={"project_management_open": True})
-        return render_board(
-            request, db, state,
+            return render_projects(request, db, {"kind": "warn", "text": str(error)})
+        return render_projects(
+            request, db,
             {"kind": "ok", "text": "選んだ利用者へ、アプリ内の招待を登録しました。"},
-            highlight={"project_management_open": True},
         )
 
     @app.post("/projects/{project_id}/invitations/revoke", response_class=HTMLResponse)
@@ -672,11 +732,9 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             )
         except projects.ProjectError as error:
             db.rollback()
-            return render_board(request, db, state, {"kind": "warn", "text": str(error)},
-                                highlight={"project_management_open": True})
-        return render_board(
-            request, db, state, {"kind": "ok", "text": "保留中の招待を取り消しました。"},
-            highlight={"project_management_open": True},
+            return render_projects(request, db, {"kind": "warn", "text": str(error)})
+        return render_projects(
+            request, db, {"kind": "ok", "text": "保留中の招待を取り消しました。"},
         )
 
     @app.post("/projects/{project_id}/members/remove", response_class=HTMLResponse)
@@ -691,12 +749,10 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             )
         except projects.ProjectError as error:
             db.rollback()
-            return render_board(request, db, state, {"kind": "warn", "text": str(error)},
-                                highlight={"project_management_open": True})
-        return render_board(
-            request, db, state,
+            return render_projects(request, db, {"kind": "warn", "text": str(error)})
+        return render_projects(
+            request, db,
             {"kind": "ok", "text": "参加を解除しました。タスクはそのまま残し、共有WBSから非表示にしました。"},
-            highlight={"project_management_open": True, "refresh_project_options": True},
         )
 
     @app.post("/project-invitations/{project_id}/{decision}", response_class=HTMLResponse)
@@ -704,22 +760,19 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         project_id: int, decision: str, request: Request, db: Database, state: ViewState,
     ):
         if decision not in ("accept", "decline"):
-            return render_board(request, db, state, {"kind": "warn", "text": "招待への返答を選び直してください。"})
+            return render_projects(request, db, {"kind": "warn", "text": "招待への返答を選び直してください。"})
         try:
             projects.respond_to_invitation(
                 db, request.state.user_email, project_id, accept=decision == "accept",
             )
         except projects.ProjectError as error:
             db.rollback()
-            return render_board(request, db, state, {"kind": "warn", "text": str(error)})
+            return render_projects(request, db, {"kind": "warn", "text": str(error)})
         notice_text = (
             "プロジェクトへの参加を承認しました。タスクの追加先とWBSから選べます。"
             if decision == "accept" else "プロジェクトへの招待を辞退しました。"
         )
-        return render_board(
-            request, db, state, {"kind": "ok", "text": notice_text},
-            highlight={"refresh_project_options": decision == "accept"},
-        )
+        return render_projects(request, db, {"kind": "ok", "text": notice_text})
 
     @app.post("/projects/{project_id}/rename", response_class=HTMLResponse)
     def rename_project(
@@ -732,10 +785,9 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
                 db, user_id, project_id, name, is_manager=request.state.is_manager,
             )
         except projects.ProjectError as error:
-            return render_board(request, db, state, {"kind": "warn", "text": str(error)})
-        return render_board(
-            request, db, state, {"kind": "ok", "text": "プロジェクト名を変更しました。"},
-            highlight={"refresh_project_options": True, "project_management_open": True},
+            return render_projects(request, db, {"kind": "warn", "text": str(error)})
+        return render_projects(
+            request, db, {"kind": "ok", "text": "プロジェクト名を変更しました。"},
         )
 
     @app.post("/projects/{project_id}/status/{status}", response_class=HTMLResponse)
@@ -744,19 +796,19 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     ):
         user_id = request.state.user_id
         if status not in ("active", "closed"):
-            return render_board(request, db, state, {"kind": "warn", "text": "プロジェクトの状態を選び直してください。"})
+            return render_projects(request, db, {"kind": "warn", "text": "プロジェクトの状態を選び直してください。"})
         try:
             projects.set_project_closed(
                 db, user_id, project_id, status == "closed",
                 is_manager=request.state.is_manager,
             )
         except projects.ProjectError as error:
-            return render_board(request, db, state, {"kind": "warn", "text": str(error)})
+            return render_projects(request, db, {"kind": "warn", "text": str(error)})
         notice_text = "プロジェクトを終了扱いにしました。関連タスクと記録は残っています。" if status == "closed" else "プロジェクトを再開しました。"
-        return render_board(
-            request, db, state, {"kind": "ok", "text": notice_text},
-            highlight={"refresh_project_options": True, "project_management_open": True},
-        )
+        notice = {"kind": "ok", "text": notice_text}
+        if status == "closed":
+            notice["undo_url"] = f"/projects/{project_id}/status/active"
+        return render_projects(request, db, notice)
 
     @app.post("/tasks", response_class=HTMLResponse)
     def quick_add_task(

@@ -1,0 +1,263 @@
+{% from "_macros.html" import notice_box with context %}
+<section id="main-content" class="projects-page" aria-labelledby="projects-title" data-refresh-url="/projects">
+  {{ notice_box(notice) }}
+
+  <div class="section-head">
+    <h2 id="projects-title">プロジェクト</h2>
+  </div>
+
+  {% if pending_project_invitations %}
+  <section class="project-invitations" aria-labelledby="project-invitations-title">
+    <h2 id="project-invitations-title">プロジェクトへの招待</h2>
+    {% for invitation in pending_project_invitations %}
+    <div class="project-invitation-row">
+      <p><strong>{{ invitation.project_name }}</strong> — {{ invitation.inviter_name }}さんからの招待</p>
+      <form hx-post="/project-invitations/{{ invitation.project_id }}/accept">
+        <button type="submit" class="primary">参加する</button>
+      </form>
+      <form hx-post="/project-invitations/{{ invitation.project_id }}/decline">
+        <button type="submit">辞退する</button>
+      </form>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="project-create-panel" aria-labelledby="project-create-title">
+    <h3 id="project-create-title">新しいプロジェクト</h3>
+    <form class="project-create-form" hx-post="/projects" data-project-create-form>
+      <label class="project-create-name">プロジェクト名
+        <input name="name" maxlength="100" required data-project-create-name>
+      </label>
+      <fieldset class="project-scope-choice" aria-label="プロジェクトの種類">
+        <legend class="visually-hidden">プロジェクトの種類</legend>
+        <button type="button" data-project-scope="personal" aria-pressed="true">個人用</button>
+        <button type="button" data-project-scope="shared" aria-pressed="false">チームで共有</button>
+      </fieldset>
+      <input type="hidden" name="is_shared" value="" data-project-shared-value>
+      <div data-shared-invite-area hidden>
+        <div class="project-invite-picker" data-invite-picker>
+          <label>招待する利用者を探す
+            <input type="search" data-invite-search placeholder="名前またはメールアドレス">
+          </label>
+          <div class="project-invite-candidates" data-invite-candidates>
+            {% for candidate in invite_candidates %}
+            <label data-invite-candidate>
+              <input type="checkbox" name="invite_emails" value="{{ candidate.email }}">
+              <span>{{ candidate.name }}（{{ candidate.email }}）</span>
+            </label>
+            {% else %}
+            <span class="project-invite-help">招待できる利用者がいません。</span>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      <button type="submit" class="primary" data-project-create-submit disabled>作成</button>
+    </form>
+  </section>
+
+  <div class="project-filter-bar" role="group" aria-label="プロジェクトを絞り込み">
+    <div class="project-type-filter" role="group" aria-label="種類">
+      <button type="button" data-project-filter="all" aria-pressed="true">すべて</button>
+      <button type="button" data-project-filter="shared" aria-pressed="false">共有</button>
+      <button type="button" data-project-filter="personal" aria-pressed="false">個人</button>
+    </div>
+    <label class="project-name-search">名前で探す
+      <input type="search" maxlength="100" data-project-search placeholder="プロジェクト名">
+    </label>
+  </div>
+
+  <div class="project-list-section">
+    <h3>進行中</h3>
+    <ul class="project-page-list" data-project-list="active">
+      {% for project in active_projects %}
+      {% set summary = project_summaries[project.id] %}
+      {% set project_members = project_members_by_id[project.id] if project.is_shared else [] %}
+      <li class="project-page-entry" data-project-id="{{ project.id }}"
+          data-project-status="active" data-project-scope="{{ 'shared' if project.is_shared else 'personal' }}"
+          data-project-name="{{ project.name }}">
+        <div class="project-page-row">
+          <span class="project-scope project-scope-{{ 'shared' if project.is_shared else 'personal' }}">
+            {{ '共有' if project.is_shared else '個人' }}
+          </span>
+          <div class="project-main">
+            <div class="project-name-line">
+              <strong class="project-name" data-project-name-text>{{ project.name }}</strong>
+              {% if project.can_manage %}
+              <button type="button" class="project-rename-open" data-rename-open>名前を変える</button>
+              {% endif %}
+            </div>
+            <form class="project-rename-form" data-rename-form hidden hx-post="/projects/{{ project.id }}/rename">
+              <input name="name" value="{{ project.name }}" maxlength="100" required data-rename-input
+                     aria-label="{{ project.name }}の新しいプロジェクト名">
+              <button type="submit" class="project-save" data-rename-save>保存</button>
+              <button type="button" class="project-cancel" data-rename-cancel>やめる</button>
+            </form>
+            <div class="project-status-summary" aria-label="タスクの状況">
+              <span>未完了 {{ summary.task_open }}件</span>
+              {% if summary.task_total %}
+              <span class="project-completion-count">{{ summary.task_done }}/{{ summary.task_total }}件完了</span>
+              <progress class="project-completion" value="{{ summary.task_done }}" max="{{ summary.task_total }}"
+                        aria-label="{{ summary.task_done }}/{{ summary.task_total }}件完了"></progress>
+              {% endif %}
+              {% if summary.overdue_count %}
+              <span class="project-overdue">期限超過 {{ summary.overdue_count }}件</span>
+              {% endif %}
+              {% if summary.blocker_count %}
+              <span class="project-blocker">相談中 {{ summary.blocker_count }}件</span>
+              {% endif %}
+              {% if summary.next_due_label %}
+              <span>次の期限 {{ summary.next_due_label }}</span>
+              {% endif %}
+            </div>
+          </div>
+          {% if project.is_shared %}
+          {% set accepted_members = project_members|selectattr('status', 'equalto', 'accepted')|list %}
+          {% set pending_count = project_members|selectattr('status', 'equalto', 'pending')|list|length %}
+          <div class="project-member-summary" aria-label="共有メンバー">
+            <span class="project-avatar-stack" title="{% for member in accepted_members %}{{ member.name }}{% if not loop.last %}、{% endif %}{% endfor %}">
+              {% for member in accepted_members[:5] %}
+              <span class="project-avatar" title="{{ member.name }}">{{ member.name[:1] }}</span>
+              {% endfor %}
+              {% if accepted_members|length > 5 %}<span class="project-avatar project-avatar-more">+{{ accepted_members|length - 5 }}</span>{% endif %}
+            </span>
+            {% if pending_count %}<span class="project-pending-count">招待中 {{ pending_count }}人</span>{% endif %}
+          </div>
+          {% endif %}
+          {% if project.can_manage %}
+          <form class="project-state-form" hx-post="/projects/{{ project.id }}/status/closed"
+                hx-confirm="このプロジェクトを終了しますか？タスクや記録は残ります。">
+            <button type="submit" class="project-close">終了</button>
+          </form>
+          {% endif %}
+        </div>
+        {% if project.is_shared %}
+        <div class="project-member-area">
+          {% if project.can_manage %}
+          <button type="button" class="project-member-toggle" data-member-toggle aria-expanded="false"
+                  aria-controls="project-members-{{ project.id }}">メンバー</button>
+          {% else %}
+          <span class="project-member-readonly">共有WBSの参加者です。管理操作は作成者と上司役だけができます。</span>
+          {% endif %}
+          {% if project.can_manage %}
+          <div class="project-member-management" id="project-members-{{ project.id }}" hidden>
+            <section>
+              <h4>参加中</h4>
+              <ul class="project-member-list">
+                {% for member in project_members if member.status == 'accepted' %}
+                <li>
+                  <span class="member-name">{{ member.name }}</span>
+                  <span class="member-email">{{ member.email or 'メール未設定' }}</span>
+                  {% if member.is_owner %}<span class="member-role">作成者</span>
+                  {% elif member.is_manager %}<span class="member-role">上司</span>{% endif %}
+                  {% if not member.is_owner %}
+                  <button type="button" class="member-remove-open" data-remove-open="{{ member.email }}">参加解除</button>
+                  <form class="member-remove-confirm" data-remove-confirm="{{ member.email }}" hx-post="/projects/{{ project.id }}/members/remove" hidden>
+                    <input type="hidden" name="email" value="{{ member.email }}">
+                    <span>{{ member.name }}さんの参加を解除しますか？タスクは残します。</span>
+                    <button type="submit" class="primary">解除する</button>
+                    <button type="button" data-remove-cancel>やめる</button>
+                  </form>
+                  {% endif %}
+                </li>
+                {% endfor %}
+              </ul>
+            </section>
+            <section>
+              <h4>招待中（返事待ち）</h4>
+              <ul class="project-member-list">
+                {% for member in project_members if member.status == 'pending' %}
+                <li>
+                  <span class="member-name">{{ member.name }}</span>
+                  <span class="member-email">{{ member.email }}</span>
+                  <form hx-post="/projects/{{ project.id }}/invitations/revoke">
+                    <input type="hidden" name="email" value="{{ member.email }}">
+                    <button type="submit">取り消す</button>
+                  </form>
+                </li>
+                {% else %}
+                <li class="member-empty">保留中の招待はありません。</li>
+                {% endfor %}
+              </ul>
+            </section>
+            <section>
+              <h4>招待する</h4>
+              <div class="project-invite-picker" data-invite-picker>
+                <label>名前またはメールで候補を探す
+                  <input type="search" data-invite-search placeholder="名前・メールアドレス">
+                </label>
+                <form hx-post="/projects/{{ project.id }}/members">
+                  <div class="project-invite-candidates" data-invite-candidates>
+                    {% for candidate in invite_candidates %}
+                    <label data-invite-candidate>
+                      <input type="checkbox" name="invite_emails" value="{{ candidate.email }}">
+                      <span>{{ candidate.name }}（{{ candidate.email }}）</span>
+                    </label>
+                    {% else %}
+                    <span class="project-invite-help">招待できる利用者がいません。</span>
+                    {% endfor %}
+                  </div>
+                  <button type="submit" class="primary" data-member-invite-submit disabled>招待する</button>
+                </form>
+              </div>
+            </section>
+          </div>
+          {% endif %}
+        </div>
+        {% endif %}
+      </li>
+      {% else %}
+      {% endfor %}
+      {% if not active_projects %}
+      <li class="project-empty">進行中のプロジェクトはありません。</li>
+      {% endif %}
+    </ul>
+  </div>
+
+  <details class="closed-projects" {% if closed_projects|length == 0 %}hidden{% endif %}>
+    <summary>終了したプロジェクト（{{ closed_projects|length }}件）</summary>
+    <ul class="project-page-list" data-project-list="closed">
+      {% for project in closed_projects %}
+      {% set summary = project_summaries[project.id] %}
+      {% set project_members = project_members_by_id[project.id] if project.is_shared else [] %}
+      <li class="project-page-entry project-closed-entry" data-project-id="{{ project.id }}"
+          data-project-status="closed" data-project-scope="{{ 'shared' if project.is_shared else 'personal' }}"
+          data-project-name="{{ project.name }}">
+        <div class="project-page-row">
+          <span class="project-scope project-scope-{{ 'shared' if project.is_shared else 'personal' }}">{{ '共有' if project.is_shared else '個人' }}</span>
+          <div class="project-main">
+            <div class="project-name-line">
+              <strong class="project-name" data-project-name-text>{{ project.name }}</strong>
+            </div>
+            <div class="project-status-summary">
+              <span>未完了 {{ summary.task_open }}件</span>
+              {% if summary.task_total %}
+              <span class="project-completion-count">{{ summary.task_done }}/{{ summary.task_total }}件完了</span>
+              <progress class="project-completion" value="{{ summary.task_done }}" max="{{ summary.task_total }}"></progress>
+              {% endif %}
+            </div>
+          </div>
+          {% if project.is_shared %}
+          {% set accepted_members = project_members|selectattr('status', 'equalto', 'accepted')|list %}
+          <div class="project-member-summary">
+            <span class="project-avatar-stack">
+              {% for member in accepted_members[:5] %}
+              <span class="project-avatar" title="{{ member.name }}">{{ member.name[:1] }}</span>
+              {% endfor %}
+              {% if accepted_members|length > 5 %}<span class="project-avatar project-avatar-more">+{{ accepted_members|length - 5 }}</span>{% endif %}
+            </span>
+          </div>
+          {% endif %}
+          {% if project.can_manage %}
+          <form class="project-state-form" hx-post="/projects/{{ project.id }}/status/active">
+            <button type="submit" class="project-reopen">再開する</button>
+          </form>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+
+  <p class="project-no-results" data-project-no-results role="status" hidden>該当するプロジェクトはありません</p>
+</section>
