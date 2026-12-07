@@ -95,19 +95,52 @@ def test_closed_projects_remain_available_for_existing_tasks_only(db):
     assert projects.list_projects(db, 1)[0]["status"] == "closed"
 
 
+def test_summarize_project_tasks_counts_only_login_user_and_not_parent_children_together(db):
+    project_id = projects.create_project(db, 1, "集計案件")
+    other_project_id = projects.create_project(db, 1, "別案件")
+    parent_id = tasks.create_task(db, 1, "親", project_id=project_id, due_date="2000-01-01")
+    child_id = tasks.create_task(db, 1, "子", parent_id=parent_id)
+    tasks.set_status(db, child_id, "done")
+    done_id = tasks.create_task(db, 1, "完了済み", project_id=project_id)
+    tasks.set_status(db, done_id, "done")
+    db.execute(
+        "INSERT INTO users (id, name, email) VALUES (?, ?, ?)",
+        (2, "別利用者", "other@example.test"),
+    )
+    db.execute(
+        "INSERT INTO tasks (user_id, project_id, title, status, created_at) VALUES (?, ?, ?, 'todo', ?)",
+        (2, project_id, "別利用者の作業", "2026-12-01T09:00:00"),
+    )
+    db.execute(
+        "INSERT INTO blockers (task_id, raised_at, resolved_at) VALUES (?, ?, NULL)",
+        (parent_id, "2026-12-01T09:00:00"),
+    )
+
+    summaries = projects.summarize_project_tasks(db, 1, [project_id, other_project_id])
+
+    assert summaries[project_id]["task_total"] == 3
+    assert summaries[project_id]["task_done"] == 2
+    assert summaries[project_id]["task_open"] == 1
+    assert summaries[project_id]["overdue_count"] == 1
+    assert summaries[project_id]["blocker_count"] == 1
+    assert summaries[project_id]["next_due_date"] == "2000-01-01"
+    assert summaries[other_project_id]["task_total"] == 0
+
+
 def test_project_routes_connect_project_forms_and_task_rows(client, db_path):
-    page = client.get("/")
-    assert 'class="project-management"' in page.text
-    assert 'id="quick-add-project-options"' in page.text
-    assert "プロジェクトを管理" in page.text
+    page = client.get("/projects")
+    assert 'class="projects-page"' in page.text
+    assert ">プロジェクト<" in page.text
     assert "新しいプロジェクト" in page.text
-    assert "プロジェクト未設定" in page.text
+    assert "チームで共有" in page.text
+    board = client.get("/")
+    assert 'class="project-management"' not in board.text
+    assert "プロジェクトを管理" not in board.text
+    assert "プロジェクト未設定" in board.text
 
     created = client.post("/projects", data={"name": "移行準備"})
     assert "移行準備" in created.text
     assert "プロジェクト「移行準備」を作成しました。" in created.text
-    assert "hx-swap-oob=\"innerHTML\"" in created.text
-    assert '<details class="project-management" open>' in created.text
 
     connection = database.connect(db_path)
     try:
@@ -130,11 +163,11 @@ def test_project_routes_connect_project_forms_and_task_rows(client, db_path):
     assert "プロジェクト: 移行準備" in child_response.text
     renamed = client.post(f"/projects/{project_id}/rename", data={"name": "受入案件"})
     assert "プロジェクト名を変更しました" in renamed.text
-    assert "プロジェクト: 受入案件" in renamed.text
+    assert 'value="受入案件"' in renamed.text
 
     closed = client.post(f"/projects/{project_id}/status/closed")
     assert "関連タスクと記録は残っています" in closed.text
-    assert "プロジェクト: 受入案件" in closed.text
+    assert "終了" in closed.text
     assert "value=\"移行準備\"" not in closed.text
 
 
@@ -303,9 +336,9 @@ def test_shared_invitation_is_received_and_accepted_in_app(tmp_path, monkeypatch
             connection.close()
 
         client.post("/dev-login", data={"user_id": str(owner_id)})
-        project_form = client.get("/")
-        assert 'class="project-shared-choice"' in project_form.text
-        assert 'data-shared-invite-area hidden' in project_form.text
+        project_form = client.get("/projects")
+        assert 'data-project-scope="personal"' in project_form.text
+        assert 'data-project-scope="shared"' in project_form.text
         created = client.post("/projects", data={
             "name": "招待する案件", "is_shared": "true", "invite_emails": "member-b@example.test",
         })
@@ -319,16 +352,16 @@ def test_shared_invitation_is_received_and_accepted_in_app(tmp_path, monkeypatch
             connection.close()
 
         client.post("/dev-login", data={"user_id": str(invitee_id)})
-        invite_page = client.get("/")
+        invite_page = client.get("/projects")
         assert "プロジェクトへの招待" in invite_page.text
         assert "招待する案件" in invite_page.text
         accepted = client.post(f"/project-invitations/{project_id}/accept")
         assert "参加を承認しました" in accepted.text
-        assert f'value="{project_id}">共有: 招待する案件</option>' in accepted.text
+        assert "招待する案件" in accepted.text
         assert "招待する案件のWBS" in client.get(f"/wbs?project_id={project_id}").text
 
-        management = client.get("/")
-        assert "参加中・管理は作成者と上司のみ" in management.text
+        management = client.get("/projects")
+        assert "管理操作は作成者と上司役だけ" in management.text
         connection = database.connect(db_path)
         try:
             assert connection.execute(

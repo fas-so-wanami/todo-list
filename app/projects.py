@@ -11,6 +11,46 @@ class ProjectError(ValueError):
     """プロジェクトの操作を理由付きで断るためのエラー。"""
 
 
+def summarize_project_tasks(
+    db: sqlite3.Connection, user_id: int, project_ids: list[int],
+) -> dict[int, dict]:
+    """ログイン中の本人だけのタスク件数を、プロジェクトごとに1回のSQLで集計する。"""
+    if not project_ids:
+        return {}
+    placeholders = ", ".join("?" for _ in project_ids)
+    today_iso = clock.today().isoformat()
+    rows = db.execute(
+        f"""SELECT p.id AS project_id,
+                   COUNT(t.id) AS task_total,
+                   SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END) AS task_done,
+                   SUM(CASE WHEN t.status != 'done' THEN 1 ELSE 0 END) AS task_open,
+                   SUM(CASE WHEN t.status != 'done' AND t.due_date IS NOT NULL
+                            AND t.due_date < ? THEN 1 ELSE 0 END) AS overdue_count,
+                   MIN(CASE WHEN t.status != 'done' AND t.due_date IS NOT NULL
+                            THEN t.due_date END) AS next_due_date,
+                   COUNT(DISTINCT CASE WHEN EXISTS (
+                       SELECT 1 FROM blockers b
+                       WHERE b.task_id = t.id AND b.resolved_at IS NULL
+                   ) THEN t.id END) AS blocker_count
+            FROM projects p
+            LEFT JOIN tasks t ON t.project_id = p.id AND t.user_id = ?
+            WHERE p.id IN ({placeholders})
+            GROUP BY p.id""",
+        (today_iso, user_id, *project_ids),
+    ).fetchall()
+    return {
+        row["project_id"]: {
+            "task_total": row["task_total"] or 0,
+            "task_done": row["task_done"] or 0,
+            "task_open": row["task_open"] or 0,
+            "overdue_count": row["overdue_count"] or 0,
+            "next_due_date": row["next_due_date"],
+            "blocker_count": row["blocker_count"] or 0,
+        }
+        for row in rows
+    }
+
+
 def get_owned_project(db: sqlite3.Connection, user_id: int, project_id: int) -> sqlite3.Row | None:
     """本人のプロジェクトだけを返す。"""
     if not isinstance(project_id, int) or not 0 < project_id <= MAX_SQLITE_INTEGER:
