@@ -32,32 +32,18 @@ def _schedule_signal(task: dict, today: date) -> tuple[str, str]:
 
 
 def _periods(mode: str, week_start: date, today: date) -> list[dict]:
-    """週表示は4週、日表示は選択週の7日を時間軸にする。"""
-    if mode == "day":
-        periods = []
-        for offset in range(7):
-            period_date = week_start + timedelta(days=offset)
-            periods.append({
-                "start": period_date.isoformat(),
-                "end": period_date.isoformat(),
-                "label": f"{period_date.month}/{period_date.day}({WEEKDAY_NAMES[period_date.weekday()]})",
-                "today_position": 50.0 if period_date == today else None,
-            })
-        return periods
-    return [
-        {
-            "start": (week_start + timedelta(days=7 * offset)).isoformat(),
-            "end": (week_start + timedelta(days=7 * offset + 6)).isoformat(),
-            "label": f"{(week_start + timedelta(days=7 * offset)).month}/{(week_start + timedelta(days=7 * offset)).day} 週",
-            "today_position": (
-                ((today - (week_start + timedelta(days=7 * offset))).days + 0.5) / 7 * 100
-                if week_start + timedelta(days=7 * offset) <= today
-                <= week_start + timedelta(days=7 * offset + 6)
-                else None
-            ),
-        }
-        for offset in range(4)
-    ]
+    """ガント表示は日単位で3週間分を表示する。"""
+    periods = []
+    for offset in range(21):
+        period_date = week_start + timedelta(days=offset)
+        periods.append({
+            "start": period_date.isoformat(),
+            "end": period_date.isoformat(),
+            "label": str(period_date.day),
+            "weekend": period_date.weekday() >= 5,
+            "today_position": 50.0 if period_date == today else None,
+        })
+    return periods
 
 
 def _bar_cells(task: dict, periods: list[dict[str, str]]) -> list[str]:
@@ -111,6 +97,34 @@ def _bar_offsets(task: dict, periods: list[dict[str, str]]) -> list[dict[str, fl
     return offsets
 
 
+def _bar_edges(task: dict, periods: list[dict[str, str]]) -> list[dict[str, bool]]:
+    """バーの開始端・終了端がどの表示区間にあるかを返す。"""
+    start_date = date.fromisoformat(task["start_date"]) if task["start_date"] else None
+    due_date = date.fromisoformat(task["due_date"]) if task["due_date"] else None
+    edges = []
+    for period in periods:
+        period_start = date.fromisoformat(period["start"])
+        period_end = date.fromisoformat(period["end"])
+        edges.append({
+            "start": bool(start_date and period_start <= start_date <= period_end),
+            "due": bool(due_date and period_start <= due_date <= period_end),
+        })
+    return edges
+
+
+def can_edit_task(db: sqlite3.Connection, user_id: int, task: sqlite3.Row | dict) -> bool:
+    """WBSから編集できる担当者だけを許可する。個人案件は本人、共有案件は所属メンバーに限る。"""
+    project_id = task["project_id"]
+    if project_id is None:
+        return task["user_id"] == user_id
+    project = projects.get_project(db, project_id)
+    if project is None:
+        return False
+    if not project["is_shared"]:
+        return task["user_id"] == user_id
+    return projects.get_assignable_project(db, user_id, project_id) is not None
+
+
 def build_view(
     db: sqlite3.Connection,
     user_id: int,
@@ -126,7 +140,7 @@ def build_view(
     """プロジェクトと期間を確認し、WBS画面が必要とする一覧データを返す。"""
     today = clock.today()
     week_start = _week_start(week, today)
-    selected_mode = mode if mode in ("week", "day") else "week"
+    selected_mode = "day"
     selected_status_filter = status_filter if status_filter in ("all", "open", "done") else "all"
     selected_signal_filter = signal_filter if signal_filter in (
         "all", "on-track", "start-late", "late", "none",
@@ -145,6 +159,19 @@ def build_view(
         )
 
     periods = _periods(selected_mode, week_start, today)
+    holiday_rows = db.execute(
+        "SELECT holiday_date, name FROM team_holidays "
+        "WHERE holiday_date >= ? AND holiday_date <= ? "
+        "ORDER BY holiday_date",
+        (
+            periods[0]["start"] if periods else week_start.isoformat(),
+            periods[-1]["end"] if periods else week_start.isoformat(),
+        ),
+    ).fetchall()
+    team_holidays = {row["holiday_date"]: row["name"] for row in holiday_rows}
+    for period in periods:
+        period["holiday_name"] = team_holidays.get(period["start"], "")
+        period["holiday"] = period["start"] in team_holidays
     wbs_tasks = []
     member_sections = []
     total_task_count = 0
@@ -182,6 +209,7 @@ def build_view(
             task["schedule_label"], task["schedule_class"] = _schedule_signal(task, today)
             task["bar_cells"] = _bar_cells(task, periods)
             task["bar_offsets"] = _bar_offsets(task, periods)
+            task["bar_edges"] = _bar_edges(task, periods)
         enriched_tasks = [
             task for task in enriched_tasks
             if (selected_status_filter == "all"
@@ -229,7 +257,17 @@ def build_view(
         "periods": periods,
         "mode": selected_mode,
         "week_start": week_start.isoformat(),
-        "previous_week": (week_start - timedelta(days=7)).isoformat(),
-        "next_week": (week_start + timedelta(days=7)).isoformat(),
+        "previous_week": (week_start - timedelta(days=21)).isoformat(),
+        "next_week": (week_start + timedelta(days=21)).isoformat(),
+        "previous_week_1": (week_start - timedelta(days=7)).isoformat(),
+        "previous_week_3": (week_start - timedelta(days=21)).isoformat(),
+        "next_week_1": (week_start + timedelta(days=7)).isoformat(),
+        "next_week_3": (week_start + timedelta(days=21)).isoformat(),
+        "team_holidays": [
+            {"holiday_date": row["holiday_date"], "name": row["name"]}
+            for row in db.execute(
+                "SELECT holiday_date, name FROM team_holidays ORDER BY holiday_date"
+            ).fetchall()
+        ],
         "today": today.isoformat(),
     }

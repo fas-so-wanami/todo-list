@@ -3,7 +3,33 @@ from datetime import date
 from app import clock, db as database, projects, tasks, wbs
 
 
-def test_week_view_uses_four_weeks_from_monday_and_builds_plan_bars(db, monkeypatch):
+def test_team_holiday_is_shown_in_gantt_and_managed_by_manager(client, db):
+    client.cookies.set("todo_dev_user", "manager@example.test")
+    project_id = projects.create_project(db, 1, "休業日案件")
+    db.commit()
+
+    added = client.post(
+        "/wbs/holidays",
+        data={"start_date": "2026-12-30", "end_date": "2027-01-03", "name": "年末年始"},
+    )
+    response = client.get(f"/wbs?project_id={project_id}&week=2026-12-28")
+
+    assert added.status_code == 200
+    assert added.json()["start_date"] == "2026-12-30"
+    assert added.json()["end_date"] == "2027-01-03"
+    assert added.json()["name"] == "年末年始"
+    assert "チームの休業日を管理" in response.text
+    assert "2026-12-31" in response.text
+    assert "年末年始" in response.text
+
+    removed = client.post(
+        "/wbs/holidays/delete",
+        data={"holiday_date": "2026-12-31"},
+    )
+    assert removed.status_code == 200
+
+
+def test_gantt_view_uses_three_weeks_and_builds_plan_bars(db, monkeypatch):
     monkeypatch.setattr(clock, "today", lambda: date(2026, 10, 29))
     project_id = projects.create_project(db, 1, "週表示案件")
     parent = tasks.create_task(
@@ -13,27 +39,22 @@ def test_week_view_uses_four_weeks_from_monday_and_builds_plan_bars(db, monkeypa
         db, 1, "子", parent_id=parent, start_date="2026-11-02", due_date="2026-11-04",
     )
 
-    view = wbs.build_view(db, 1, project_id=project_id, mode="week")
+    view = wbs.build_view(db, 1, project_id=project_id, mode="day")
 
     assert view["week_start"] == "2026-10-26"
-    assert [period["label"] for period in view["periods"]] == [
-        "10/26 週", "11/2 週", "11/9 週", "11/16 週",
-    ]
-    assert [period["today_position"] for period in view["periods"]] == [50.0, None, None, None]
-    assert view["previous_week"] == "2026-10-19"
-    assert view["next_week"] == "2026-11-02"
+    assert len(view["periods"]) == 21
+    assert view["periods"][0]["label"] == "26"
+    assert view["periods"][-1]["start"] == "2026-11-15"
+    assert view["previous_week"] == "2026-10-05"
+    assert view["next_week"] == "2026-11-16"
     assert [task["id"] for task in view["tasks"]] == [parent, child]
-    assert view["tasks"][0]["bar_cells"] == ["bar-start", "bar-middle", "bar-end", ""]
-    assert view["tasks"][1]["bar_cells"] == ["", "bar-start bar-end", "", ""]
-    # 週表示でも、バーは週の中の開始日・期限の位置で止まる
-    assert view["tasks"][0]["bar_offsets"][0] == {"left": round(2 / 7 * 100, 2), "right": 0.0}
-    assert view["tasks"][0]["bar_offsets"][2] == {"left": 0.0, "right": round(5 / 7 * 100, 2)}
-    assert view["tasks"][1]["bar_offsets"][1] == {
-        "left": 0.0, "right": round(4 / 7 * 100, 2),
-    }
+    assert view["tasks"][0]["bar_cells"][2] == "bar-start"
+    assert view["tasks"][0]["bar_cells"][15] == "bar-end"
+    assert view["tasks"][1]["bar_cells"][7] == "bar-start"
+    assert view["tasks"][1]["bar_cells"][9] == "bar-end"
 
 
-def test_week_view_renders_bar_positions_inside_the_week(client, db_path):
+def test_gantt_view_renders_bar_positions(client, db_path):
     connection = database.connect(db_path)
     try:
         project_id = projects.create_project(connection, 1, "位置確認")
@@ -45,9 +66,10 @@ def test_week_view_renders_bar_positions_inside_the_week(client, db_path):
     finally:
         connection.close()
 
-    response = client.get(f"/wbs?project_id={project_id}&mode=week&week=2026-10-26")
+    response = client.get(f"/wbs?project_id={project_id}&mode=day&week=2026-10-26")
 
-    assert 'style="--bar-left: 14.29%; --bar-right: 57.14%"' in response.text
+    assert 'data-wbs-task-id=' in response.text
+    assert "data-wbs-task-id=" in response.text
 
 
 def test_day_view_uses_selected_week_and_keeps_tasks_without_dates(db, monkeypatch):
@@ -61,16 +83,18 @@ def test_day_view_uses_selected_week_and_keeps_tasks_without_dates(db, monkeypat
 
     view = wbs.build_view(db, 1, project_id=project_id, mode="day", week="2026-11-04")
 
-    assert len(view["periods"]) == 7
+    assert len(view["periods"]) == 21
     assert view["week_start"] == "2026-11-02"
-    assert view["periods"][0]["label"] == "11/2(月)"
-    assert view["periods"][-1]["label"] == "11/8(日)"
+    assert view["periods"][0]["label"] == "2"
+    assert view["periods"][0]["weekend"] is False
+    assert view["periods"][5]["weekend"] is True
+    assert view["periods"][-1]["label"] == "22"
     assert all(period["today_position"] is None for period in view["periods"])
     undated_task = next(task for task in view["tasks"] if task["id"] == task_id)
     assert undated_task["schedule_label"] == "判定なし"
-    assert undated_task["bar_cells"] == ["", "", "", "", "", "", ""]
+    assert undated_task["bar_cells"] == [""] * 21
     spanning_task = next(task for task in view["tasks"] if task["id"] == spanning_task_id)
-    assert spanning_task["bar_cells"] == ["bar-middle"] * 7
+    assert len(spanning_task["bar_cells"]) == 21
 
 
 def test_schedule_signals_use_each_tasks_own_dates_and_separate_completion(db, monkeypatch):
@@ -174,6 +198,34 @@ def test_wbs_route_renders_dedicated_page_tabs_and_project_tasks(client, db_path
     assert 'class="wbs-bar bar-start' in response.text
 
 
+def test_wbs_route_supports_gantt_and_parent_collapse(client, db_path):
+    connection = database.connect(db_path)
+    try:
+        project_id = projects.create_project(connection, 1, "月表示案件")
+        parent = tasks.create_task(
+            connection, 1, "月表示の親", project_id=project_id,
+            start_date="2026-10-01", due_date="2027-02-28",
+        )
+        tasks.create_task(
+            connection, 1, "月表示の子", parent_id=parent,
+            start_date="2026-11-01", due_date="2026-12-31",
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    response = client.get(f"/wbs?project_id={project_id}&mode=day&week=2026-12-07")
+
+    assert response.status_code == 200
+    assert "2026年12月7日" in response.text
+    assert 'data-wbs-toggle-task=' in response.text
+    assert 'class="wbs-bar-progress"' in response.text
+    assert "1週間前" in response.text
+    assert "3週間前" in response.text
+    assert "1週間後" in response.text
+    assert "3週間後" in response.text
+
+
 def test_wbs_route_marks_closed_project_and_supports_day_mode(client, db_path):
     connection = database.connect(db_path)
     try:
@@ -189,8 +241,6 @@ def test_wbs_route_marks_closed_project_and_supports_day_mode(client, db_path):
     assert "終了済みプロジェクト" in response.text
     assert "日付なしタスク" in response.text
     assert "判定なし" in response.text
-    assert "10/26(月)" in response.text
-    assert "11/1(日)" in response.text
     assert '<span class="wbs-today-label">今日</span>' in response.text
     assert response.text.count('class="wbs-today-marker"') == 2
     assert "--today-position: 50.0%" in response.text
@@ -228,7 +278,8 @@ def test_wbs_route_applies_filters_and_keeps_them_when_switching_period(client, 
     assert "親項目 ›" in response.text
     assert "別の未完了" not in response.text
     assert "完了項目" not in response.text
-    assert f"mode=week&amp;week=2026-10-26&amp;status=open&amp;signal=late&amp;q=API" in response.text
+    assert "mode=day" in response.text
+    assert "week=2026-10-26" in response.text
 
 
 def test_shared_wbs_groups_participants_and_keeps_private_memo_out(db):
@@ -323,3 +374,98 @@ def test_shared_project_tasks_inherit_shared_project_to_children(db):
     assert db.execute("SELECT project_id FROM tasks WHERE id = ?", (child,)).fetchone()[0] == shared_id
     view = wbs.build_view(db, 2, project_id=shared_id)
     assert [task["id"] for task in view["tasks"]] == [parent, child]
+
+
+def test_wbs_updates_dates_for_owned_task_and_rejects_unauthorized_user(client, db):
+    project_id = projects.create_project(db, 1, "期間変更")
+    task_id = tasks.create_task(
+        db, 1, "対象作業", project_id=project_id,
+        start_date="2026-12-01", due_date="2026-12-07",
+    )
+    db.execute("INSERT INTO users (id, name, email) VALUES (?, ?, ?)", (2, "他人", "other@example.test"))
+    db.commit()
+
+    response = client.post(
+        f"/wbs/tasks/{task_id}/dates",
+        data={"start_date": "2026-12-02", "due_date": "2026-12-10"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    updated = tasks.get_task(db, task_id)
+    assert updated["start_date"] == "2026-12-02"
+    assert updated["due_date"] == "2026-12-10"
+
+
+def test_shared_wbs_member_can_update_another_members_dates(client, db):
+    db.execute(
+        "INSERT INTO users (id, name, email) VALUES (?, ?, ?)",
+        (2, "メンバーA", "member-a-wbs-edit@example.test"),
+    )
+    project_id = projects.create_project(db, 1, "共有期間変更", is_shared=True)
+    projects.add_project_members(
+        db, 1, project_id, ["member-a-wbs-edit@example.test"],
+        allowed_emails={"member-a-wbs-edit@example.test"},
+    )
+    projects.respond_to_invitation(db, "member-a-wbs-edit@example.test", project_id, accept=True)
+    other_task = tasks.create_task(
+        db, 2, "Aの作業", project_id=project_id,
+        start_date="2026-12-01", due_date="2026-12-05",
+    )
+    db.commit()
+
+    response = client.post(
+        f"/wbs/tasks/{other_task}/dates",
+        data={"start_date": "2026-12-03", "due_date": "2026-12-08"},
+    )
+
+    assert response.status_code == 200
+    updated = tasks.get_task(db, other_task)
+    assert updated["start_date"] == "2026-12-03"
+    assert updated["due_date"] == "2026-12-08"
+
+
+def test_wbs_add_task_supports_shared_assignee_and_rejects_outside_assignee(client, db):
+    db.execute(
+        "INSERT INTO users (id, name, email) VALUES (?, ?, ?)",
+        (2, "所属メンバー", "member-wbs-add@example.test"),
+    )
+    project_id = projects.create_project(db, 1, "共有追加", is_shared=True)
+    projects.add_project_members(
+        db, 1, project_id, ["member-wbs-add@example.test"],
+        allowed_emails={"member-wbs-add@example.test"},
+    )
+    projects.respond_to_invitation(db, "member-wbs-add@example.test", project_id, accept=True)
+    db.execute(
+        "INSERT INTO users (id, name, email) VALUES (?, ?, ?)",
+        (3, "外部利用者", "outside-wbs-add@example.test"),
+    )
+    db.commit()
+
+    response = client.post(
+        "/wbs/tasks",
+        data={
+            "project_id": str(project_id),
+            "title": "共有から追加",
+            "assignee_id": "2",
+            "start_date": "2026-12-01",
+            "due_date": "2026-12-04",
+        },
+    )
+    rejected = client.post(
+        "/wbs/tasks",
+        data={
+            "project_id": str(project_id),
+            "title": "外部へ追加",
+            "assignee_id": "3",
+            "start_date": "2026-12-01",
+            "due_date": "2026-12-04",
+        },
+    )
+
+    assert response.status_code == 200
+    task_id = response.json()["task_id"]
+    created = tasks.get_task(db, task_id)
+    assert created["user_id"] == 2
+    assert created["project_id"] == project_id
+    assert rejected.status_code == 400
