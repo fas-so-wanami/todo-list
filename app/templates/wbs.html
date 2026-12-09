@@ -1,8 +1,14 @@
 {% extends "base.html" %}
+{% block body_class %}wbs-body{% endblock %}
 {% block title %}WBS - ToDo{% endblock %}
 {% macro wbs_task_row(task) %}
-<div class="wbs-row wbs-task-row status-{{ task.status }}" role="row">
+<div class="wbs-row wbs-task-row status-{{ task.status }}" role="row"
+     data-wbs-task-row="{{ task.id }}" data-wbs-parent-id="{{ task.parent_id or '' }}" data-wbs-depth="{{ task.depth }}">
   <div class="wbs-task-name depth-{{ task.depth }}" role="cell">
+    {% if task.depth == 0 and task.subtask_total %}
+    <button type="button" class="wbs-tree-toggle" data-wbs-toggle-task="{{ task.id }}"
+            aria-expanded="true" aria-label="{{ task.title }}の子タスクをしまう"></button>
+    {% endif %}
     {% if task.depth %}<span class="wbs-tree-mark" aria-hidden="true">└</span>{% endif %}
     {% if not task.depth and task.parent_id and task.parent_title %}<span class="wbs-parent-context">{{ task.parent_title }} ›</span>{% endif %}
     <strong>{{ task.title }}</strong>
@@ -16,14 +22,21 @@
     <i class="wbs-dot {{ task.schedule_class }}" aria-hidden="true"></i>{{ task.schedule_label }}
   </div>
   {% for period in periods %}
-  <div class="wbs-period-cell" role="cell">
+  <div class="wbs-period-cell{{ ' weekend' if period.weekend }}{{ ' holiday' if period.holiday }}" role="cell" data-period-start="{{ period.start }}" data-period-end="{{ period.end }}">
     {% if period.today_position is not none %}
     <span class="wbs-today-marker" style="--today-position: {{ period.today_position }}%" aria-hidden="true"></span>
     {% endif %}
     {% set bar_class = task.bar_cells[loop.index0] %}
     {% set bar_offset = task.bar_offsets[loop.index0] %}
+    {% set bar_edge = task.bar_edges[loop.index0] %}
     {% if bar_class %}<span class="wbs-bar {{ bar_class }}{{ ' complete' if task.status == 'done' }}" aria-label="予定"
-      {%- if bar_offset.left or bar_offset.right %} style="--bar-left: {{ bar_offset.left }}%; --bar-right: {{ bar_offset.right }}%"{% endif %}></span>{% endif %}
+      data-wbs-task-id="{{ task.id }}" data-wbs-start="{{ task.start_date or '' }}" data-wbs-due="{{ task.due_date or '' }}"
+      {%- if bar_offset.left or bar_offset.right %} style="--bar-left: {{ bar_offset.left }}%; --bar-right: {{ bar_offset.right }}%"{% endif %}>
+      {% set progress = (task.subtask_done * 100 // task.subtask_total) if task.subtask_total else (100 if task.status == 'done' else 25 if task.status == 'doing' else 0) %}
+      <i class="wbs-bar-progress" style="--wbs-progress: {{ progress }}%" aria-hidden="true"></i>
+      {% if bar_edge.start %}<i class="wbs-bar-handle wbs-bar-start" data-wbs-edge="start" aria-hidden="true"></i>{% endif %}
+      {% if bar_edge.due %}<i class="wbs-bar-handle wbs-bar-end" data-wbs-edge="due" aria-hidden="true"></i>{% endif %}
+    </span>{% endif %}
   </div>
   {% endfor %}
 </div>
@@ -77,36 +90,93 @@
   <p class="wbs-visibility-notice" data-wbs-visibility-notice role="status" aria-live="polite" hidden></p>
   {% endif %}
 
-  <div class="wbs-controls">
-    <div class="wbs-mode" role="group" aria-label="表示単位">
-      <a href="/wbs?project_id={{ project.id }}&amp;mode=week&amp;week={{ week_start }}&amp;{{ filter_query }}"
-         class="{{ 'active' if mode == 'week' }}" {{ 'aria-current=page' if mode == 'week' }}>週表示</a>
-      <a href="/wbs?project_id={{ project.id }}&amp;mode=day&amp;week={{ week_start }}&amp;{{ filter_query }}"
-         class="{{ 'active' if mode == 'day' }}" {{ 'aria-current=page' if mode == 'day' }}>日表示</a>
+  {% if is_manager %}
+  <details class="wbs-holiday-manager">
+    <summary>チームの休業日を管理</summary>
+    <form class="wbs-holiday-form" action="/wbs/holidays" method="post" data-wbs-holiday-form>
+      <label>開始日<input type="date" name="start_date" value="{{ week_start }}" required></label>
+      <label>終了日<input type="date" name="end_date" value="{{ week_start }}" required></label>
+      <label>名前（任意）<input type="text" name="name" maxlength="50" placeholder="年末年始／GW／夏季休暇"></label>
+      <button type="submit" class="primary">期間を追加</button>
+    </form>
+    {% if team_holidays %}
+    <ul class="wbs-holiday-list">
+      {% for holiday in team_holidays %}
+      <li>
+        <span>{{ holiday.holiday_date }}{% if holiday.name %}　{{ holiday.name }}{% endif %}</span>
+        <form action="/wbs/holidays/delete" method="post" data-wbs-holiday-delete>
+          <input type="hidden" name="holiday_date" value="{{ holiday.holiday_date }}">
+          <button type="submit" class="secondary">解除</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="wbs-holiday-empty">登録済みの休業日はありません。</p>
+    {% endif %}
+  </details>
+  {% endif %}
+
+  {% if project.status == 'active' %}
+  <form class="wbs-add-task" action="/wbs/tasks" method="post" data-wbs-add-task>
+    <input type="hidden" name="project_id" value="{{ project.id }}">
+    <label>タスク名
+      <input type="text" name="title" maxlength="200" required placeholder="追加する作業">
+    </label>
+    {% if project.is_shared %}
+    <label>担当者
+      <select name="assignee_id">
+        {% for section in member_sections %}
+        <option value="{{ section.id }}">{{ section.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endif %}
+    <label>開始日
+      <input type="date" name="start_date" value="{{ week_start }}">
+    </label>
+    <label>期限
+      <input type="date" name="due_date" value="{{ week_start }}">
+    </label>
+    <button type="submit" class="primary">追加</button>
+  </form>
+  {% endif %}
+
+  <div class="wbs-legend-row">
+    <div class="wbs-legend" aria-label="予定の状態">
+      <span><i class="wbs-dot on-track"></i>遅れなし</span>
+      <span><i class="wbs-dot start-late"></i>開始予定超過</span>
+      <span><i class="wbs-dot late"></i>期限超過</span>
+      <span><i class="wbs-dot done"></i>完了</span>
     </div>
     <div class="wbs-period-nav" aria-label="表示期間">
-      <a href="/wbs?project_id={{ project.id }}&amp;mode={{ mode }}&amp;week={{ previous_week }}&amp;{{ filter_query }}" aria-label="前の週">← 前へ</a>
-      <strong>{{ period_label }}</strong>
-      <a href="/wbs?project_id={{ project.id }}&amp;mode={{ mode }}&amp;week={{ next_week }}&amp;{{ filter_query }}" aria-label="次の週">次へ →</a>
+      <div class="wbs-period-nav-group wbs-period-prev" aria-label="前の期間へ">
+        <a class="wbs-period-step" href="/wbs?project_id={{ project.id }}&amp;mode={{ mode }}&amp;week={{ previous_week_1 }}&amp;{{ filter_query }}"
+           aria-label="1週間前へ">← 1週間前</a>
+        <a class="wbs-period-step" href="/wbs?project_id={{ project.id }}&amp;mode={{ mode }}&amp;week={{ previous_week_3 }}&amp;{{ filter_query }}"
+           aria-label="3週間前へ">← 3週間前</a>
+      </div>
+      <strong class="wbs-period-label">{{ period_label }}</strong>
+      <div class="wbs-period-nav-group wbs-period-next" aria-label="次の期間へ">
+        <a class="wbs-period-step" href="/wbs?project_id={{ project.id }}&amp;mode={{ mode }}&amp;week={{ next_week_1 }}&amp;{{ filter_query }}"
+           aria-label="1週間後へ">1週間後 →</a>
+        <a class="wbs-period-step" href="/wbs?project_id={{ project.id }}&amp;mode={{ mode }}&amp;week={{ next_week_3 }}&amp;{{ filter_query }}"
+           aria-label="3週間後へ">3週間後 →</a>
+      </div>
     </div>
-  </div>
-
-  <div class="wbs-legend" aria-label="予定の状態">
-    <span><i class="wbs-dot on-track"></i>遅れなし</span>
-    <span><i class="wbs-dot start-late"></i>開始予定超過</span>
-    <span><i class="wbs-dot late"></i>期限超過</span>
-    <span><i class="wbs-dot done"></i>完了</span>
   </div>
 
   {% if tasks or (project.is_shared and member_sections) %}
   <div class="wbs-scroll">
-    <div class="wbs-grid{{ ' shared' if project.is_shared }}" role="table" aria-label="{{ project.name }}のWBS" data-mode="{{ mode }}" style="--wbs-columns: {{ grid_columns }}">
+    <div class="wbs-grid{{ ' shared' if project.is_shared }}" role="table" aria-label="{{ project.name }}のWBS"
+         data-mode="{{ mode }}" data-project-id="{{ project.id }}" style="--wbs-columns: {{ grid_columns }}">
       <div class="wbs-row wbs-header" role="row">
         <div role="columnheader">タスク</div>
         {% if project.is_shared %}<div role="columnheader">担当者</div>{% endif %}
         <div role="columnheader">予定の状態</div>
         {% for period in periods %}
-        <div role="columnheader">
+        <div role="columnheader" class="{{ 'holiday' if period.holiday else 'weekend' if period.weekend else '' }}"
+             {% if period.holiday %}title="{{ period.holiday_name }}"{% endif %}>
           {{ period.label }}
           {% if period.today_position is not none %}
           <span class="wbs-today-label">今日</span>
@@ -139,7 +209,7 @@
   <p class="wbs-empty">このプロジェクトにはタスクがありません。親タスクの編集からプロジェクトを設定できます。</p>
   {% endif %}
   {% endif %}
-  <p class="wbs-footnote">{{ '共有WBSは閲覧専用です。予定日の変更は各自のタスク画面で行います。' if project.is_shared else '予定日はタスクの編集欄で変更できます。' }}日付が未設定のタスクは予定バーと遅れ判定を表示しません。</p>
+  <p class="wbs-footnote">バーを左右に動かすと期間全体を移動し、左右端を動かすと開始日・期限を変更できます。日付が未設定のタスクは予定バーと遅れ判定を表示しません。</p>
   {% else %}
   <p class="wbs-empty">プロジェクトがありません。タスク画面からプロジェクトを作成してください。</p>
   {% endif %}

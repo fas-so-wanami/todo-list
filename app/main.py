@@ -166,7 +166,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             request.state.user_id = database.DEFAULT_USER_ID
             request.state.user_name = database.DEFAULT_USER_NAME
             request.state.user_email = None
-            request.state.is_manager = False
+            request.state.is_manager = True
         elif auth_settings.mode == "dev":
             if path in ("/login", "/dev-login", "/logout", "/api/data-version"):
                 return await call_next(request)
@@ -454,10 +454,10 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     @app.get("/wbs", response_class=HTMLResponse)
     def wbs_page(
         request: Request, db: Database,
-        project_id: str = "", mode: str = "week", week: str = "",
+        project_id: str = "", mode: str = "day", week: str = "",
         status: str = "all", signal: str = "all", q: str = "",
     ):
-        """プロジェクト内の親子タスクを、週または日の予定表として表示する。"""
+        """プロジェクト内の親子タスクを、日単位のガント形式で表示する。"""
         user_id = request.state.user_id
         selected_project_id = None
         if project_id and project_id.isascii() and project_id.isdecimal() and len(project_id) <= 19:
@@ -478,15 +478,140 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             f"{first_date.year}年{first_date.month}月{first_date.day}日から"
             f"{last_date.month}月{last_date.day}日"
         )
-        participant_column = "minmax(126px, .9fr) " if view["project"] and view["project"]["is_shared"] else ""
+        participant_column = "70px " if view["project"] and view["project"]["is_shared"] else ""
+        period_width = "28px"
         view["grid_columns"] = (
-            f"minmax(260px, 2fr) {participant_column}minmax(126px, .9fr) "
-            f"repeat({len(view['periods'])}, minmax(88px, 1fr))"
+            f"minmax(120px, 1fr) {participant_column}70px "
+            f"repeat({len(view['periods'])}, {period_width})"
         )
         return templates.TemplateResponse(request, "wbs.html", {
             **base_context(request, "wbs"),
             **view,
         })
+
+    @app.post("/wbs/holidays")
+    def add_team_holiday(
+        request: Request,
+        db: Database,
+        start_date: Annotated[str, Form()] = "",
+        end_date: Annotated[str, Form()] = "",
+        name: Annotated[str, Form()] = "",
+    ):
+        """チーム共通の休業期間を、上司だけが登録する。"""
+        if not request.state.is_manager:
+            raise HTTPException(status_code=403, detail="休業日を管理できるのは上司役だけです。")
+        try:
+            parsed_start = date.fromisoformat(start_date)
+            parsed_end = date.fromisoformat(end_date)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail="休業期間の形式が正しくありません。") from error
+        if parsed_start > parsed_end:
+            raise HTTPException(status_code=400, detail="開始日は終了日以前にしてください。")
+        clean_name = name.strip()[:50]
+        holiday_date = parsed_start
+        while holiday_date <= parsed_end:
+            db.execute(
+                "INSERT INTO team_holidays (holiday_date, name) VALUES (?, ?) "
+                "ON CONFLICT(holiday_date) DO UPDATE SET name = excluded.name",
+                (holiday_date.isoformat(), clean_name),
+            )
+            holiday_date += timedelta(days=1)
+        db.commit()
+        return JSONResponse({
+            "ok": True,
+            "start_date": parsed_start.isoformat(),
+            "end_date": parsed_end.isoformat(),
+            "name": clean_name,
+        })
+
+    @app.post("/wbs/holidays/delete")
+    def delete_team_holiday(
+        request: Request,
+        db: Database,
+        holiday_date: Annotated[str, Form()] = "",
+    ):
+        """チーム共通の休業日を、上司だけが解除する。"""
+        if not request.state.is_manager:
+            raise HTTPException(status_code=403, detail="休業日を管理できるのは上司役だけです。")
+        try:
+            parsed_date = date.fromisoformat(holiday_date)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail="休業日の形式が正しくありません。") from error
+        db.execute("DELETE FROM team_holidays WHERE holiday_date = ?", (parsed_date.isoformat(),))
+        db.commit()
+        return JSONResponse({"ok": True, "holiday_date": parsed_date.isoformat()})
+
+    @app.post("/wbs/tasks/{task_id}/dates")
+    def update_wbs_task_dates(
+        task_id: int,
+        request: Request,
+        db: Database,
+        start_date: Annotated[str, Form()] = "",
+        due_date: Annotated[str, Form()] = "",
+    ):
+        """WBSのバーから開始日と期限だけを変更する。共有案件では所属メンバーなら他人のタスクも編集できる。"""
+        task_row = tasks.get_task(db, task_id)
+        if task_row is None or not wbs.can_edit_task(db, request.state.user_id, task_row):
+            raise HTTPException(status_code=403, detail="このタスクを編集する権限がありません。")
+        try:
+            normalized_start_date = tasks.validate_start_date(start_date or None, due_date or None)
+        except tasks.TaskDateError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        tasks.update_task(
+            db,
+            task_id,
+            start_date=normalized_start_date,
+            due_date=tasks.normalize_due_date(due_date),
+        )
+        return JSONResponse({
+            "ok": True,
+            "task_id": task_id,
+            "start_date": normalized_start_date,
+            "due_date": tasks.normalize_due_date(due_date),
+        })
+
+    @app.post("/wbs/tasks")
+    def create_wbs_task(
+        request: Request,
+        db: Database,
+        project_id: Annotated[str, Form()] = "",
+        title: Annotated[str, Form()] = "",
+        assignee_id: Annotated[str, Form()] = "",
+        start_date: Annotated[str, Form()] = "",
+        due_date: Annotated[str, Form()] = "",
+    ):
+        """WBS画面から選択中の案件へタスクを追加する。共有案件では所属メンバーを担当者に選べる。"""
+        if not title.strip():
+            raise HTTPException(status_code=400, detail="タスク名を入力してください。")
+        if not project_id.isascii() or not project_id.isdecimal() or len(project_id) > 19:
+            raise HTTPException(status_code=400, detail="プロジェクトを選び直してください。")
+        selected_project_id = int(project_id)
+        selected_project = projects.get_assignable_project(db, request.state.user_id, selected_project_id)
+        if selected_project is None or selected_project["status"] != "active":
+            raise HTTPException(status_code=400, detail="このプロジェクトにはタスクを追加できません。")
+
+        if selected_project["is_shared"]:
+            if not assignee_id.isascii() or not assignee_id.isdecimal() or len(assignee_id) > 19:
+                raise HTTPException(status_code=400, detail="担当者を選び直してください。")
+            selected_assignee_id = int(assignee_id)
+            if projects.get_assignable_project(db, selected_assignee_id, selected_project_id) is None:
+                raise HTTPException(status_code=400, detail="選んだ担当者はこの共有プロジェクトの所属メンバーではありません。")
+        else:
+            selected_assignee_id = request.state.user_id
+
+        try:
+            normalized_start_date = tasks.validate_start_date(start_date or None, due_date or None)
+            task_id = tasks.create_task(
+                db,
+                selected_assignee_id,
+                title.strip()[:200],
+                project_id=selected_project_id,
+                start_date=normalized_start_date,
+                due_date=tasks.normalize_due_date(due_date),
+            )
+        except (tasks.TaskDateError, tasks.TaskRelationshipError) as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return JSONResponse({"ok": True, "task_id": task_id})
 
     @app.get("/team", response_class=HTMLResponse)
     def team_page(request: Request, db: Database):

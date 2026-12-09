@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS project_members (
 );
 CREATE INDEX IF NOT EXISTS idx_project_members_email_status ON project_members(email, status);
 
+CREATE TABLE IF NOT EXISTS team_holidays (
+    holiday_date TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id),

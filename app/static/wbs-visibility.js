@@ -8,6 +8,49 @@
   const notice = document.querySelector("[data-wbs-visibility-notice]");
   const sectionsByKey = new Map();
   const pendingStorageUpdates = new WeakSet();
+  const parentStoragePrefix = "todo.wbsParentVisibility.";
+
+  document.querySelectorAll("[data-wbs-toggle-task]").forEach(function (button) {
+    const taskId = button.dataset.wbsToggleTask;
+    const grid = button.closest(".wbs-grid");
+    const projectId = grid ? grid.dataset.projectId : "";
+    const key = parentStoragePrefix + projectId + "." + taskId;
+    let open = true;
+    try {
+      open = localStorage.getItem(key) !== "closed";
+    } catch (error) {
+      if (notice) {
+        notice.hidden = false;
+        notice.textContent = "親タスクの開閉状態を保存できません。";
+      }
+    }
+
+    function applyOpen(value) {
+      button.setAttribute("aria-expanded", value ? "true" : "false");
+      button.setAttribute("aria-label", value ? "子タスクをしまう" : "子タスクを開く");
+      const parentRow = button.closest("[data-wbs-task-row]");
+      let row = parentRow.nextElementSibling;
+      while (row && row.classList.contains("wbs-task-row")) {
+        if (row.dataset.wbsDepth === "0") break;
+        row.hidden = !value;
+        row = row.nextElementSibling;
+      }
+    }
+
+    applyOpen(open);
+    button.addEventListener("click", function () {
+      open = button.getAttribute("aria-expanded") !== "true";
+      applyOpen(open);
+      try {
+        localStorage.setItem(key, open ? "open" : "closed");
+      } catch (error) {
+        if (notice) {
+          notice.hidden = false;
+          notice.textContent = "親タスクの開閉状態を保存できません。";
+        }
+      }
+    });
+  });
 
   function storageKey(section) {
     return storagePrefix + section.dataset.projectId + "." + section.dataset.memberId;
